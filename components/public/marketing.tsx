@@ -5,7 +5,6 @@ import { siteOrigin } from "@/lib/server/public-site";
 import { Frame, MapFigure } from "./frame";
 import { ReportForm } from "./form";
 import { getDb } from "@/lib/server/db";
-import { leadWorkspace } from "@/lib/server/leads";
 import { appEnv } from "@/lib/server/workspace";
 import { loadOrg, workspaceCreds, isDemo } from "@/lib/server/tenant";
 import { envOnly } from "@/tools/geogrid/providers";
@@ -25,7 +24,7 @@ async function mode() {
   const db = await getDb(),
     env = appEnv();
   if (!db || !env.HEATMAPSEO_SECRET) return "offline";
-  const id = await leadWorkspace(db, envOnly("LEAD_WORKSPACE_ID"), env.ADMIN_EMAILS);
+  const id = envOnly("LEAD_WORKSPACE_ID");
   const org = id && (await loadOrg(db, id));
   if (!org) return "offline";
   return isDemo((await workspaceCreds(db, env, org.id, org.plan)).creds) ? "demo" : "live";

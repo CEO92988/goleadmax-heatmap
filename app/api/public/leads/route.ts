@@ -1,31 +1,55 @@
 import { leadInput } from "@/lib/lead-input";
 import { getDb, json } from "@/lib/server/db";
 import { crossSite } from "@/lib/server/app-settings";
-import { createReport, leadWorkspace, ipHash } from "@/lib/server/leads";
+import { createReport, ipHash } from "@/lib/server/leads";
 import { appEnv } from "@/lib/server/workspace";
 import { loadOrg, workspaceCreds, isDemo } from "@/lib/server/tenant";
 import { envOnly } from "@/tools/geogrid/providers";
 import { siteOrigin } from "@/lib/server/public-site";
 
+const BODY_LIMIT = 16 * 1024;
+
+async function readBody(req: Request, native: boolean) {
+  const reader = req.body?.getReader();
+  if (!reader) return null;
+  const bytes = new Uint8Array(BODY_LIMIT);
+  let length = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (length + value.byteLength > BODY_LIMIT) {
+        void reader.cancel().catch(() => {});
+        return undefined;
+      }
+      bytes.set(value, length);
+      length += value.byteLength;
+    }
+    const text = new TextDecoder().decode(bytes.subarray(0, length));
+    if (!native) return JSON.parse(text);
+    const data = new URLSearchParams(text);
+    return { ...Object.fromEntries(data), consent: data.get("consent") === "yes" };
+  } catch {
+    return null;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 export async function POST(req: Request) {
   const type = req.headers.get("content-type")?.split(";")[0];
   const native = type === "application/x-www-form-urlencoded";
   if (crossSite(req) || (!native && type !== "application/json")) return json({ error: "Submit from the report form." }, 403);
-  if (Number(req.headers.get("content-length")) > 16384) return json({ error: "Please shorten your entries." }, 413);
-  const body = native
-    ? await req
-        .formData()
-        .then((data) => ({ ...Object.fromEntries(data), consent: data.get("consent") === "yes" }))
-        .catch(() => null)
-    : await req.json().catch(() => null);
+  const body = Number(req.headers.get("content-length")) > BODY_LIMIT ? undefined : await readBody(req, native);
+  if (body === undefined) return json({ error: "Please shorten your entries." }, 413);
   const parsed = leadInput.safeParse(body);
   if (!parsed.success) return json({ error: "Check the highlighted fields.", fields: parsed.error.flatten().fieldErrors }, 400);
-  const unavailable = () => json({ error: "Reports are temporarily unavailable. Please try again later." }, 503);
+  const unavailable = () => json({ error: "We’re not accepting requests right now." }, 503);
   try {
     const db = await getDb(),
       env = appEnv();
     if (!db || !env.HEATMAPSEO_SECRET) return unavailable();
-    const id = await leadWorkspace(db, envOnly("LEAD_WORKSPACE_ID"), env.ADMIN_EMAILS);
+    const id = envOnly("LEAD_WORKSPACE_ID");
     const org = id && (await loadOrg(db, id));
     if (!org) return unavailable();
     const { creds, keys } = await workspaceCreds(db, env, org.id, org.plan);
@@ -35,11 +59,7 @@ export async function POST(req: Request) {
       parsed.data,
       hash,
     );
-    if (!result)
-      return json(
-        { error: "We’ve reached a daily report limit. If you already requested one, reopen your report or try again tomorrow." },
-        429,
-      );
+    if (!result) return json({ error: "Daily report limit reached. Please try again tomorrow." }, 429);
     const location = "/free-report/r/" + result.leadToken;
     return req.headers.get("accept") === "application/json"
       ? json({ location }, 201)

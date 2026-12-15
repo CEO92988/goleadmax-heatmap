@@ -1,3 +1,4 @@
+import { SourceLink } from "./source-link";
 import Link from "next/link";
 import { ranksOf } from "@/tools/geogrid/grid";
 import { insights } from "@/tools/geogrid/insights";
@@ -29,6 +30,7 @@ export function Frame({ children }: { children: React.ReactNode }) {
       <footer>
         <span>GoLeadMax by CEO929 Business Solutions</span>
         <a href="https://ceo929.com">ceo929.com</a>
+        <SourceLink />
       </footer>
     </div>
   );

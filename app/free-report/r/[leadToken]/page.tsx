@@ -20,7 +20,16 @@ export default async function Result({ params }: PageProps<"/free-report/r/[lead
   const { leadToken } = await params;
   const db = await getDb();
   const lead = db && SHARE_TOKEN.test(leadToken) ? await leadReport(db, leadToken) : null;
-  if (!lead) notFound();
+  if (!SHARE_TOKEN.test(leadToken)) notFound();
+  if (!lead)
+    return (
+      <Frame>
+        <div className="gl-status">
+          <h1>Thank you for your request</h1>
+          <p>If you already requested a report today, reopen your original link.</p>
+        </div>
+      </Frame>
+    );
   const waiting = ["running", "resolving"].includes(lead.status);
   if (waiting || !lead.data || !lead.share_token)
     return (

@@ -96,6 +96,8 @@ Local values go in `.dev.vars`. In production, plain vars go under `vars` in the
 | `BETTER_AUTH_SECRET` | Yes | Signs sessions. 32+ random characters. |
 | `HEATMAPSEO_SECRET` | Yes | Seals each workspace's saved provider keys. Never change it once keys are saved. |
 | `BETTER_AUTH_URL` | Production | The app's public URL. Locally the request's host is used. |
+| `LEAD_WORKSPACE_ID` | For public reports | Set the exact organization ID that receives submissions and pays for scans. Without it the form is offline and valid submissions return 503 without saving anything. The workspace defaults to 25 requests per UTC day and 3 per IP. Configure these in report settings. |
+| `SOURCE_URL` | No | Public footer link to the source of the deployed version. Defaults to https://github.com/CEO92988/goleadmax-heatmap. |
 | `ADMIN_EMAILS` | No | Comma-separated emails that can open `/admin`, which lists every workspace (and sets plans where billing is on). A secret in production. |
 | `DATAFORSEO_LOGIN`, `DATAFORSEO_PASSWORD` | No | The install's key, which every workspace's scans run on until it saves its own. On the hosted app it runs Free scans and Pro's included scans. Empty means demo data. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | No | Turns on "Continue with Google". |

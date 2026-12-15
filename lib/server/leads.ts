@@ -5,31 +5,13 @@ import { getProvider } from "@/tools/geogrid/providers";
 import { DEFAULT_ZOOM } from "@/tools/geogrid/providers/provider";
 import { newShareToken, type D1 } from "./db";
 import { scanUnits } from "./entitlements";
-import { mapsQuery } from "./maps-query";
+import { isShortMapsLink, mapsQuery } from "./maps-query";
 import type { AgentCtx } from "./mcp/tool";
 import { reportSettings } from "./report-settings";
 import { queuedScan } from "./scheduler";
-import { capMessage, charge, LOOKUP_TOOL, lookupUsd, monthKey, readBudget } from "./spend";
+import { chargeStatement, LOOKUP_TOOL, lookupUsd, MAX_LOOKUP_USD, monthKey, releaseLead, reserveLead } from "./spend";
 import { claimScan, returnAllowance } from "./tenant";
 
-export async function leadWorkspace(db: D1, configured?: string, admins = "") {
-  if (configured) return configured;
-  const emails = admins
-    .toLowerCase()
-    .split(",")
-    .map((e) => e.trim())
-    .filter(Boolean);
-  return (
-    await db
-      .prepare(
-        `SELECT m.organizationId AS id FROM member m JOIN user u ON u.id=m.userId
- WHERE u.emailVerified=1 AND lower(u.email) IN (SELECT value FROM json_each(?1)) AND m.role IN ('owner','admin')
- ORDER BY m.createdAt,m.organizationId LIMIT 1`,
-      )
-      .bind(JSON.stringify(emails))
-      .first<{ id: string }>()
-  )?.id;
-}
 export async function ipHash(ip: string, salt: string) {
   if (!salt) throw Error("Missing hash key");
   const bytes = new TextEncoder();
@@ -82,32 +64,47 @@ export async function createReport(ctx: AgentCtx, input: ReportInput, hash?: str
       ipCap,
     )
     .run();
-  if (!result.meta?.changes) return null;
-  console.info("[notification-intent]", { leadId: id, source: publicForm ? "public" : "mcp" });
   const base = { leadId: id, leadToken, demo };
+  if (!result.meta?.changes) {
+    if (!publicForm) return null;
+    // Only reveal IP and workspace limits. A duplicate gets a fresh, unbound receipt.
+    const limited = await db.prepare(
+      `SELECT count(*) FROM leads WHERE org_id=?1 AND created_at>=?2
+       HAVING count(*)>=?3 OR count(*) FILTER (WHERE ip_hash=?4)>=?5`,
+    ).bind(org, created.slice(0, 10), dailyCap, hash ?? null, ipCap).first();
+    return limited ? null : { ...base, status: "accepted", scanIds: [] as string[] };
+  }
+  console.info("[notification-intent]", { leadId: id, source: publicForm ? "public" : "mcp" });
+  let reserved = false, billed = 0;
+  function settlement() {
+    return [
+      ...(reserved ? [releaseLead(db, org, id)] : []),
+      ...(billed ? [chargeStatement(db, org, LOOKUP_TOOL, monthKey(now), billed, now)] : []),
+    ];
+  }
   async function stop(status: string) {
-    await db.prepare("UPDATE leads SET status=?1 WHERE id=?2 AND org_id=?3").bind(status, id, org).run();
+    await db.batch([
+      ...settlement(),
+      db.prepare("UPDATE leads SET status=?1 WHERE id=?2 AND org_id=?3").bind(status, id, org),
+    ]);
     return { ...base, status, scanIds: [] as string[] };
   }
   try {
-    const query = demo
-      ? input.business
-      : /^https?:\/\//i.test(input.business)
-        ? await mapsQuery(input.business)
-        : [input.business, input.city, input.state].filter(Boolean).join(", ");
-    const lookup = demo ? 0 : lookupUsd(query),
-      scanCost = demo ? 0 : estimateCost(size * size, 1, 20, "queued", "maps").usd;
-    async function refused(need: number) {
-      if (demo) return false;
-      const budget = await readBudget(db, payer);
-      return !budget.ledger || !!capMessage(budget, need);
+    let query = input.business;
+    if (!demo) {
+      if (!/^https?:\/\//i.test(query)) query = [query, input.city, input.state].filter(Boolean).join(", ");
+      // A short link can resolve to a more expensive Place ID. Reserve before fetching it.
+      const short = isShortMapsLink(query);
+      const lookup = short ? MAX_LOOKUP_USD : lookupUsd(query);
+      const estimate = lookup + estimateCost(size * size, 1, 20, "queued", "maps").usd;
+      if (!publicForm && (maxCostUsd ?? 0) < estimate) return stop("pending_budget");
+      reserved = await reserveLead(db, payer, id, estimate, dailyCap, now);
+      if (!reserved) return stop("pending_budget");
+      if (short) query = await mapsQuery(query);
     }
-    if ((!publicForm && !demo && (maxCostUsd ?? 0) < lookup + scanCost) || (await refused(lookup + scanCost)))
-      return stop("pending_budget");
     const [business] = await getProvider(ctx.creds).searchBusinesses(query);
-    if (lookup) await charge(db, org, LOOKUP_TOOL, monthKey(), lookup);
+    billed = demo ? 0 : lookupUsd(query);
     if (!business) return stop("no_match");
-    if (await refused(scanCost)) return stop("pending_budget");
     const units = scanUnits(size * size);
     const claim = demo
       ? null
@@ -132,6 +129,7 @@ export async function createReport(ctx: AgentCtx, input: ReportInput, hash?: str
         key: claim?.key,
       });
       await db.batch([
+        ...settlement(),
         ...statements,
         db.prepare("UPDATE scans SET share_token=?1 WHERE org_id=?2 AND id=?3").bind(token, org, scanId),
         db
