@@ -11,7 +11,7 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { ImageResponse } from "next/og";
 import { EMPTY_BRANDING } from "../branding/types";
-import { HEATMAP_RENDER_VERSION, heatmapLayout, heatmapTree, type HeatmapLayout, type ImageBrand } from "../../tools/geogrid/heatmap-image";
+import { HEATMAP_RENDER_VERSION, heatmapLayout, heatmapTree, imageLayout, type ImageFormat, type HeatmapLayout, type ImageBrand } from "../../tools/geogrid/heatmap-image";
 import type { Scan } from "../../tools/geogrid/types";
 import { plansOn } from "./billing-env";
 import { readBranding } from "./branding";
@@ -107,8 +107,8 @@ function later(work: Promise<unknown>) {
 }
 
 /** A finished scan's PNG from the cache, or drawn now (and cached). A running scan is always drawn now. */
-export async function heatmapPng(scan: Scan, orgId: string, brand: ImageBrand, origin: string): Promise<{ png: Uint8Array<ArrayBuffer>; cached: boolean; final: boolean }> {
-  const layout = heatmapLayout(scan);
+export async function heatmapPng(scan: Scan, orgId: string, brand: ImageBrand, origin: string, format?: ImageFormat): Promise<{ png: Uint8Array<ArrayBuffer>; cached: boolean; final: boolean }> {
+  const layout = imageLayout(scan, format);
   const final = scan.status !== "running";
   const cache = final ? cacheStore() : null;
   const key = cache ? heatmapCacheKey(origin, orgId, scan, brand, layout) : null;
@@ -128,10 +128,10 @@ export const heatmapFileName = (scan: Scan) => `${`${scan.business.name}-${scan.
  * The PNG as a response. `audience` sets how long a browser may keep a finished scan's image: "public" for a
  * share link, "private" for a signed-in request. A running scan's image is never kept.
  */
-export async function heatmapPngResponse(scan: Scan, orgId: string, brand: ImageBrand, opts: { origin: string; audience: "public" | "private"; download?: boolean; headers?: Record<string, string> }): Promise<Response> {
+export async function heatmapPngResponse(scan: Scan, orgId: string, brand: ImageBrand, opts: { format?: ImageFormat; origin: string; audience: "public" | "private"; download?: boolean; headers?: Record<string, string> }): Promise<Response> {
   let out: Awaited<ReturnType<typeof heatmapPng>>;
   try {
-    out = await heatmapPng(scan, orgId, brand, opts.origin);
+    out = await heatmapPng(scan, orgId, brand, opts.origin, opts.format);
   } catch (e) {
     console.error("[heatmap]", e);
     return new Response("The heatmap image couldn't be drawn. Try again in a moment.", { status: 500, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", ...opts.headers } });
@@ -158,7 +158,7 @@ export async function heatmapPngResponse(scan: Scan, orgId: string, brand: Image
 export async function imageBrand(db: D1 | null, orgId: string, plan: Plan, portalHost: string | null = null): Promise<ImageBrand> {
   const branding = portalHost || can(plan, "branding") ? await readBranding(db, orgId) : EMPTY_BRANDING;
   const credit = !portalHost && plansOn() && (rulesFor(plan).badge || !branding.hideBranding);
-  return { name: branding.name, logo: branding.logo, color: branding.color, footer: branding.footerText, credit };
+  return { name: branding.name, logo: branding.logo, color: branding.color, footer: branding.footerText, ...(branding.footerUrl ? { footerUrl: branding.footerUrl } : {}), ...(branding.hideBranding || portalHost ? {hideBranding:true} : {}), credit };
 }
 
 export interface HeatmapSubject {
