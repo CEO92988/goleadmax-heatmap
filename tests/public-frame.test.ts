@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
 import { Frame } from "../components/public/frame";
 import ShareLayout from "../app/share/layout";
 import Result from "../app/free-report/r/[leadToken]/page";
@@ -27,10 +28,12 @@ test("public and share footers expose the deployed source link", () => {
 });
 
 test("an unbound receipt renders a generic confirmation without a report", async () => {
-  const markup = renderToStaticMarkup(await Result({
+  const result = await Result({
     params: Promise.resolve({ leadToken: "a".repeat(32) }),
     searchParams: Promise.resolve({}),
-  }));
-  assert.match(markup, /Thank you for your request/);
+  });
+  const markup = renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: {} as React.ContextType<typeof AppRouterContext> }, result));
+  assert.match(markup, /Request received/);
+  assert.doesNotMatch(markup, /already|duplicate|scan is in progress/i);
   assert.doesNotMatch(markup, /\/share\//);
 });

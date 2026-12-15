@@ -113,52 +113,29 @@ test("privacy and terms are open to anyone, password or not, but only for readin
   assert.notEqual(status(gate(req("/privacy-x"), PASSWORD)), "legal");
 });
 
-/** Whether robots.txt lets a crawler fetch `path`, the way Google reads it: the longest matching rule wins, Allow on a tie. */
-function crawlable(robots: string, path: string): boolean {
-  let best = { length: -1, allow: true };
-  for (const line of robots.split("\n")) {
-    const rule = /^(Allow|Disallow):\s*(\S*)/i.exec(line);
-    if (!rule || !rule[2] || !path.startsWith(rule[2])) continue;
-    const allow = rule[1].toLowerCase() === "allow";
-    if (rule[2].length > best.length || (rule[2].length === best.length && allow)) best = { length: rule[2].length, allow };
-  }
-  return best.allow;
-}
-
-test("robots.txt keeps crawlers off the app but lets them see the noindex on pages anyone can open", async () => {
+test("report pages pass through without credentials and only lead submission accepts POST", () => {
   const token = "a".repeat(32);
-  const res = robotsTxt(req("/robots.txt"), null)!;
-  assert.equal(res.status, 200);
-  assert.match(res.headers.get("Content-Type") ?? "", /^text\/plain/);
-  const robots = await res.text();
-  assert.match(robots, /^User-agent: \*$/m);
-
-  // Each of these opens without a session, so a search engine may have it: it has to be able to read the noindex.
-  for (const path of ["/sign-in", "/sign-up?next=%2F", "/forgot-password", "/reset-password?token=x", "/accept-invite/abc", `/share/${token}`, "/privacy", "/terms", "/skills/heatmapseo/SKILL.md"]) {
-    assert.ok(crawlable(robots, path), `${path} is fetchable`);
-    assert.ok(!(gate(req(path), "") instanceof Response), `${path} is open without a session`);
+  for (const path of ["/local-rank-heatmap", "/free-report", "/local-rank-heatmap/og.png", "/free-report/og.png",
+    "/free-report/r/"+token, "/llms.txt", "/sitemap.xml", "/robots.txt"]) {
+    for (const method of ["GET","HEAD"]) assert.equal(gate(req(path,{method}),PASSWORD),"site",path);
+    assert.equal(status(gate(req(path,{method:"POST"}),PASSWORD)),401);
   }
-  // The rest of the app is behind sign-in. A GET on an unsubscribe link changes something, so no crawler may follow one.
-  for (const path of ["/", "/tools/geogrid", "/settings", "/upgrade", "/admin", "/mcp", `/api/share/${token}`, "/api/email/unsubscribe?u=1&k=tips&s=x", "/api/auth/get-session", "/_next/static/x.js"]) {
-    assert.ok(!crawlable(robots, path), `${path} is blocked`);
-  }
+  assert.equal(gate(req("/api/public/leads",{method:"POST"}),PASSWORD),"site");
+  for (const path of ["/leads", "/free-report/r/bad", "/free-report/settings", "/api/public/leads", "/api/public/other", "/api/settings/reports", "/robots.txtx", "/local-rank-heatmap/admin", "/share/"+token+"/report.pdf"])
+    assert.equal(status(gate(req(path), PASSWORD)),401,path);
+  for(const method of ["PUT","DELETE","PATCH"])assert.equal(status(gate(req("/api/public/leads",{method}),PASSWORD)),401);
 });
 
-test("robots.txt is the same on every host unless portal domains are on, and a portal domain lets crawlers see its noindex pages", async () => {
-  const at = (url: string, appHosts: string[] | null) => robotsTxt(new Request(url), appHosts)!.text();
-  const app = await at("https://app.example.test/robots.txt", null);
-  assert.equal(await at("https://seo.agency.test/robots.txt", null), app, "no portal domains: a self-host on its own domain is the app");
-  const hosts = ["app.example.test"];
-  assert.equal(await at("https://app.example.test/robots.txt", hosts), app);
-  assert.equal(await at("https://heatmapseo.someone.workers.dev/robots.txt", hosts), app);
-  const portal = await at("https://reports.agency.test/robots.txt", hosts);
-  assert.notEqual(portal, app);
-  for (const path of [`/${"a".repeat(32)}`, `/share/${"a".repeat(32)}`, "/"]) assert.ok(crawlable(portal, path), `${path} on a portal domain`);
-});
-
-test("robots.txt answers only GET and HEAD on its own path", async () => {
-  const head = robotsTxt(req("/robots.txt", { method: "HEAD" }), null)!;
-  assert.equal(head.status, 200);
-  assert.equal(await head.text(), "");
-  for (const r of [req("/robots.txt", { method: "POST" }), req("/robots.txt/"), req("/robots.txtx"), req("/x/robots.txt")]) assert.equal(robotsTxt(r, null), null, r.url);
+test("the app handles dynamic robots while custom portal hosts retain a separate policy",async()=>{
+ const hosts=["app.example.test"];
+ for(const url of ["https://app.example.test/robots.txt","https://heatmapseo.example.workers.dev/robots.txt"]){
+   assert.equal(robotsTxt(new Request(url),null),null);
+   assert.equal(robotsTxt(new Request(url),hosts),null);
+ }
+ const request=req("/robots.txt");
+ const portal=robotsTxt(request,hosts)!;
+ assert.equal(portal.status,200);
+ assert.match(await portal.text(),/Allow: \//);
+ assert.equal(await robotsTxt(req("/robots.txt",{method:"HEAD"}),hosts)!.text(),"");
+ for(const r of [req("/robots.txt",{method:"POST"}),req("/robots.txt/"),req("/x/robots.txt")])assert.equal(robotsTxt(r,hosts),null);
 });

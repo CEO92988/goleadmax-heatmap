@@ -20,23 +20,22 @@
  */
 import { fmtUsd, USD_PER_SERP_QUEUED } from "../../tools/geogrid/grid";
 import { parseBusinessInput } from "../../tools/geogrid/parse";
+import { BUSINESS_INFO_USD, MAPS_LOOKUP_USD } from "../../tools/geogrid/providers/provider";
+import { isShortMapsLink } from "./maps-query";
 import type { D1, D1Statement } from "./d1";
 import { effectiveCap, PRO_PRICE, rulesFor, type Plan } from "./entitlements";
 import { CAP_ROW, CEILING_ROW, parseCap } from "./settings";
 
 /** Ledger id for business searches, which belong to no scan. */
 export const LOOKUP_TOOL = "lookup";
-export const MAX_LOOKUP_USD = 0.0054;
+export const MAX_LOOKUP_USD = BUSINESS_INFO_USD + MAPS_LOOKUP_USD;
 
-/**
- * What one business lookup costs on DataForSEO: a Maps search ($0.002), or a
- * Business Info call for a Place ID or CID ($0.0054). The adapter doesn't pass
- * the billed amount back for lookups, so the ledger gets these list prices.
- */
+/** Upper bound only. An empty Business Info response falls back to Maps. */
 export function lookupUsd(query: string) {
+  if (isShortMapsLink(query)) return MAX_LOOKUP_USD;
   const input = parseBusinessInput(query);
   if (input.kind === "coords") return 0;
-  return input.placeId || input.cid ? MAX_LOOKUP_USD : 0.002;
+  return input.placeId || input.cid ? MAX_LOOKUP_USD : MAPS_LOOKUP_USD;
 }
 
 /** UTC epoch seconds of the first moment of `now`'s month. */
@@ -84,13 +83,19 @@ export const INCLUDED = ":ours";
 /** The ledger tool id for a scan's charges. */
 export const scanTool = (key: "platform" | "own" | undefined) => (key === "platform" ? `geogrid${INCLUDED}` : "geogrid");
 
+const holdCutoff = (now: number) => Math.floor(now / 1000) - 15 * 60;
+
+export function leadHoldExpired(start: number, now: number) {
+  return Math.floor(start / 1000) <= holdCutoff(now) || start / 1000 < monthStart(now);
+}
+
 const budgetSql = `SELECT (SELECT value FROM settings WHERE org_id = ?1 AND key = ?2) AS cap,
                 (SELECT value FROM settings WHERE org_id = ?1 AND key = ?4) AS ceiling,
-                (SELECT COALESCE(SUM(usd), 0) FROM spend WHERE org_id = ?1 AND at >= ?3 AND (?5 = 0 OR tool NOT LIKE '%' || ?6)) AS spent,
+                (SELECT COALESCE(SUM(usd), 0) FROM spend WHERE org_id = ?1 AND at >= ?3 AND (tool <> 'lead_hold' OR at > ?7) AND (?5 = 0 OR tool NOT LIKE '%' || ?6)) AS spent,
                 (SELECT COUNT(*) FROM scan_tasks t WHERE t.org_id = ?1 AND t.state = 'todo' AND t.attempts = 0
                    AND (?5 = 0 OR COALESCE((SELECT json_extract(s.data, '$.key') FROM scans s WHERE s.id = t.scan_id), 'own') <> 'platform')) AS waiting`;
 const budgetArgs = (payer: Payer, now: number) =>
-  [payer.id, CAP_ROW, monthStart(now), CEILING_ROW, payer.creds?.source === "own" ? 1 : 0, INCLUDED];
+  [payer.id, CAP_ROW, monthStart(now), CEILING_ROW, payer.creds?.source === "own" ? 1 : 0, INCLUDED, holdCutoff(now)];
 
 type Limits = { cap: string | null; ceiling: string | null };
 
@@ -113,12 +118,12 @@ export async function reserveLead(db: D1, payer: Payer, id: string, usd: number,
   // Recheck both settings in the write so a concurrent change fails closed.
   const result = await db.prepare(
     `INSERT INTO spend(org_id,tool,ref,at,usd)
-     SELECT ?1,'lead_hold',?7,?8,?9 FROM (${budgetSql})
-     WHERE cap IS ?10 AND ceiling IS ?11
-       AND (?12 IS NULL OR spent + waiting * ?13 + ?9 <= ?12 + 1e-9)
-       AND (SELECT count(*) FROM leads WHERE org_id=?1 AND created_at>=?14
+     SELECT ?1,'lead_hold',?8,?9,?10 FROM (${budgetSql})
+     WHERE cap IS ?11 AND ceiling IS ?12
+       AND (?13 IS NULL OR spent + waiting * ?14 + ?10 <= ?13 + 1e-9)
+       AND (SELECT count(*) FROM leads WHERE org_id=?1 AND created_at>=?15
             AND (scan_run_id IS NOT NULL OR id IN
-              (SELECT ref FROM spend WHERE org_id=?1 AND tool='lead_hold'))) < ?15`,
+              (SELECT ref FROM spend WHERE org_id=?1 AND tool='lead_hold' AND at > ?7))) < ?16`,
   ).bind(...budgetArgs(payer, now), id, Math.floor(now / 1000), usd, limits.cap, limits.ceiling,
     capUsd, USD_PER_SERP_QUEUED, new Date(now).toISOString().slice(0, 10), dailyCap).run();
   return !!result.meta?.changes;
@@ -217,7 +222,7 @@ export interface SpendSummary {
 export async function spendSummary(db: D1 | null | undefined, orgId: string, now = Date.now()): Promise<SpendSummary> {
   if (!db) return { monthUsd: 0, tools: [] };
   try {
-    const { results } = await db.prepare("SELECT tool, SUM(usd) AS usd, COUNT(*) AS runs FROM spend WHERE org_id = ?1 AND at >= ?2 GROUP BY tool ORDER BY usd DESC").bind(orgId, monthStart(now)).all<{ tool: string; usd: number; runs: number }>();
+    const { results } = await db.prepare("SELECT tool, SUM(usd) AS usd, COUNT(*) AS runs FROM spend WHERE org_id = ?1 AND at >= ?2 AND tool <> 'lead_hold' GROUP BY tool ORDER BY usd DESC").bind(orgId, monthStart(now)).all<{ tool: string; usd: number; runs: number }>();
     return { monthUsd: results.reduce((s, r) => s + r.usd, 0), tools: results };
   } catch {
     return { monthUsd: 0, tools: [] };
@@ -230,7 +235,7 @@ export async function spendByDay(db: D1 | null | undefined, orgId: string, now =
   const start = monthStart(now);
   try {
     const { results } = await db
-      .prepare("SELECT tool, CAST((at - ?2) / 86400 AS INTEGER) + 1 AS day, SUM(usd) AS usd FROM spend WHERE org_id = ?1 AND at >= ?2 GROUP BY tool, day")
+      .prepare("SELECT tool, CAST((at - ?2) / 86400 AS INTEGER) + 1 AS day, SUM(usd) AS usd FROM spend WHERE org_id = ?1 AND at >= ?2 AND tool <> 'lead_hold' GROUP BY tool, day")
       .bind(orgId, start)
       .all<{ tool: string; day: number; usd: number }>();
     return results;

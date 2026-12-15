@@ -1,15 +1,17 @@
 import type { ReportInput } from "@/lib/lead-input";
 import { reportLinks } from "@/lib/branding/report-links";
 import { estimateCost } from "@/tools/geogrid/grid";
+import { parseBusinessInput } from "@/tools/geogrid/parse";
 import { getProvider } from "@/tools/geogrid/providers";
 import { DEFAULT_ZOOM } from "@/tools/geogrid/providers/provider";
 import { newShareToken, type D1 } from "./db";
 import { scanUnits } from "./entitlements";
 import { isShortMapsLink, mapsQuery } from "./maps-query";
 import type { AgentCtx } from "./mcp/tool";
+import { sha256Hex } from "./secrets";
 import { reportSettings } from "./report-settings";
 import { queuedScan } from "./scheduler";
-import { chargeStatement, LOOKUP_TOOL, lookupUsd, MAX_LOOKUP_USD, monthKey, releaseLead, reserveLead } from "./spend";
+import { chargeStatement, LOOKUP_TOOL, lookupUsd, leadHoldExpired, monthKey, releaseLead, reserveLead } from "./spend";
 import { claimScan, returnAllowance } from "./tenant";
 
 export async function ipHash(ip: string, salt: string) {
@@ -20,6 +22,8 @@ export async function ipHash(ip: string, salt: string) {
 }
 export const canReadLeads = (role: string, admin: boolean) => role === "owner" || role === "admin" || admin;
 
+export const ownerCookie = (token: string) => `__Secure-lead-${token}`;
+
 // The public token never appears in workspace listings or in the reversible share URL.
 export async function createReport(ctx: AgentCtx, input: ReportInput, hash?: string, maxCostUsd?: number) {
   const { db, org, demo, payer } = ctx;
@@ -29,12 +33,13 @@ export async function createReport(ctx: AgentCtx, input: ReportInput, hash?: str
     id = crypto.randomUUID(),
     leadToken = newShareToken();
   const publicForm = "consent" in input;
+  const ownerSecret = publicForm ? newShareToken() : undefined;
   const utm = publicForm ? input : null;
   // Count and insert in one SQLite statement so concurrent requests cannot share the final slot.
   const result = await db
     .prepare(
-      `INSERT INTO leads(id,org_id,created_at,lead_token,name,business,email,phone,city,state,keyword,source,ip_hash,consent,status,utm_source,utm_medium,utm_campaign,utm_term,utm_content)
- SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,'resolving',?15,?16,?17,?18,?19
+      `INSERT INTO leads(id,org_id,created_at,lead_token,name,business,email,phone,city,state,keyword,source,ip_hash,consent,status,utm_source,utm_medium,utm_campaign,utm_term,utm_content,owner_hash)
+ SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,'resolving',?15,?16,?17,?18,?19,?23
  WHERE (SELECT count(*) FROM leads WHERE org_id=?2 AND created_at>=?20) < ?21
  AND (?13 IS NULL OR (SELECT count(*) FROM leads WHERE org_id=?2 AND created_at>=?20 AND ip_hash=?13) < ?22)
  AND (?7 IS NULL OR NOT EXISTS(SELECT 1 FROM leads WHERE org_id=?2 AND created_at>=?20 AND email=?7))`,
@@ -62,9 +67,10 @@ export async function createReport(ctx: AgentCtx, input: ReportInput, hash?: str
       created.slice(0, 10),
       dailyCap,
       ipCap,
+      ownerSecret ? await sha256Hex(ownerSecret) : null,
     )
     .run();
-  const base = { leadId: id, leadToken, demo };
+  const base = { leadId: id, leadToken, ownerSecret, demo };
   if (!result.meta?.changes) {
     if (!publicForm) return null;
     // Only reveal IP and workspace limits. A duplicate gets a fresh, unbound receipt.
@@ -92,18 +98,17 @@ export async function createReport(ctx: AgentCtx, input: ReportInput, hash?: str
   try {
     let query = input.business;
     if (!demo) {
-      if (!/^https?:\/\//i.test(query)) query = [query, input.city, input.state].filter(Boolean).join(", ");
+      if (parseBusinessInput(query).kind === "text" && !/^https?:\/\//i.test(query)) query = [query, input.city, input.state].filter(Boolean).join(", ");
       // A short link can resolve to a more expensive Place ID. Reserve before fetching it.
       const short = isShortMapsLink(query);
-      const lookup = short ? MAX_LOOKUP_USD : lookupUsd(query);
+      const lookup = lookupUsd(query);
       const estimate = lookup + estimateCost(size * size, 1, 20, "queued", "maps").usd;
       if (!publicForm && (maxCostUsd ?? 0) < estimate) return stop("pending_budget");
       reserved = await reserveLead(db, payer, id, estimate, dailyCap, now);
       if (!reserved) return stop("pending_budget");
       if (short) query = await mapsQuery(query);
     }
-    const [business] = await getProvider(ctx.creds).searchBusinesses(query);
-    billed = demo ? 0 : lookupUsd(query);
+    const [business] = await getProvider(ctx.creds).searchBusinesses(query, undefined, usd => { billed += usd; });
     if (!business) return stop("no_match");
     const units = scanUnits(size * size);
     const claim = demo
@@ -128,6 +133,11 @@ export async function createReport(ctx: AgentCtx, input: ReportInput, hash?: str
         mock: demo,
         key: claim?.key,
       });
+      // The lookup or allowance claim may have outlived the original reservation.
+      if (claim && leadHoldExpired(now, Date.now())) {
+        await returnAllowance(db, org, claim.allowance, units, now);
+        return stop("pending_budget");
+      }
       await db.batch([
         ...settlement(),
         ...statements,
@@ -146,13 +156,14 @@ export async function createReport(ctx: AgentCtx, input: ReportInput, hash?: str
   }
 }
 
-export async function leadReport(db: D1, token: string) {
+export async function leadReport(db: D1, token: string, ownerSecret?: string) {
+  if (!ownerSecret) return null;
   return db
     .prepare(
       `SELECT l.status,s.share_token,s.data FROM leads l LEFT JOIN scans s
- ON l.org_id=s.org_id AND s.id=l.scan_run_id AND s.share_token=l.share_token WHERE l.lead_token=?1`,
+ ON l.org_id=s.org_id AND s.id=l.scan_run_id AND s.share_token=l.share_token WHERE l.lead_token=?1 AND l.owner_hash=?2`,
     )
-    .bind(token)
+    .bind(token, await sha256Hex(ownerSecret))
     .first<{ status: string; share_token: string | null; data: string | null }>();
 }
 export async function listLeads(db: D1, org: string, origin: string, limit = 100, offset = 0) {

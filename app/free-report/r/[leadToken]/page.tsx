@@ -1,7 +1,6 @@
-import { headers } from "next/headers";
-import { notFound } from "next/navigation";
+import { cookies, headers } from "next/headers";
 import { getDb, SHARE_TOKEN } from "@/lib/server/db";
-import { leadReport } from "@/lib/server/leads";
+import { leadReport, ownerCookie } from "@/lib/server/leads";
 import { siteOrigin } from "@/lib/server/public-site";
 import { bookingUrl, qrGraphic } from "@/lib/branding/qr";
 import { reportLinks } from "@/lib/branding/report-links";
@@ -19,35 +18,30 @@ export const dynamic = "force-dynamic";
 export default async function Result({ params }: PageProps<"/free-report/r/[leadToken]">) {
   const { leadToken } = await params;
   const db = await getDb();
-  const lead = db && SHARE_TOKEN.test(leadToken) ? await leadReport(db, leadToken) : null;
-  if (!SHARE_TOKEN.test(leadToken)) notFound();
-  if (!lead)
+  const secret = db && SHARE_TOKEN.test(leadToken) ? (await cookies()).get(ownerCookie(leadToken))?.value : undefined;
+  const lead = db ? await leadReport(db, leadToken, secret) : null;
+  if (!lead || ["running", "resolving"].includes(lead.status))
+    return (
+      <Frame>
+        <div className="gl-status">
+          <h1>Request received</h1>
+          <Poll />
+        </div>
+      </Frame>
+    );
+  if (!lead.data || !lead.share_token)
     return (
       <Frame>
         <div className="gl-status">
           <h1>Thank you for your request</h1>
-          <p>If you already requested a report today, reopen your original link.</p>
-        </div>
-      </Frame>
-    );
-  const waiting = ["running", "resolving"].includes(lead.status);
-  if (waiting || !lead.data || !lead.share_token)
-    return (
-      <Frame>
-        <div className="gl-status">
-          <h1>{waiting ? "Your scan is in progress" : "Thank you for your request"}</h1>
-          {waiting ? (
-            <Poll />
-          ) : (
-            <p>
-              {lead.status === "pending_budget"
-                ? "We saved your request. The scan is on hold."
-                : lead.status === "no_match"
-                  ? "We couldn’t match that name to a Google listing."
-                  : "This report is unavailable."}{" "}
-              <a href={bookingUrl()}>Book a review with CEO929 Business Solutions.</a>
-            </p>
-          )}
+          <p>
+            {lead.status === "pending_budget"
+              ? "We saved your request. The scan is on hold."
+              : lead.status === "no_match"
+                ? "We couldn’t match that name to a Google listing."
+                : "This report is unavailable."}{" "}
+            <a href={bookingUrl()}>Book a review with CEO929 Business Solutions.</a>
+          </p>
         </div>
       </Frame>
     );

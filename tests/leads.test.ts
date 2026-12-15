@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { memoryDb } from "./d1.mjs";
 import { canReadLeads, createReport, listLeads, leadReport, ipHash } from "../lib/server/leads";
+import { sha256Hex } from "../lib/server/secrets";
 import { putSetting } from "../lib/server/settings";
 import { leadInput } from "../lib/lead-input";
 import { emailSnippet } from "../lib/branding/report-links";
@@ -58,20 +59,20 @@ test("demo scan, snippet, token isolation, revocation, configured grid and statu
     { db, org, origin } = ctx;
   const lead = await createReport(ctx, input, "hash");
   assert.ok(lead && "shareUrl" in lead);
-  const report = await leadReport(db, lead.leadToken);
+  const report = await leadReport(db, lead.leadToken, lead.ownerSecret);
   assert.equal(JSON.parse(report!.data!).points.length, 49);
-  assert.equal(await leadReport(db, report!.share_token!), null);
+  assert.equal(await leadReport(db, report!.share_token!, lead.ownerSecret), null);
   assert.deepEqual(await listLeads(db, "another", origin), []);
   const links = (await listLeads(db, org, origin))[0].links!;
   const snippet = emailSnippet(links);
   assert.ok(snippet.html.includes(links.emailPreviewUrl) && snippet.text.includes(links.shareUrl));
   await db.prepare("UPDATE scans SET share_token=NULL,status='running'").run();
   await db.prepare("UPDATE scans SET status='partial'").run();
-  assert.deepEqual({ ...(await leadReport(db, lead.leadToken)) }, { status: "partial", share_token: null, data: null });
+  assert.deepEqual({ ...(await leadReport(db, lead.leadToken, lead.ownerSecret)) }, { status: "partial", share_token: null, data: null });
   assert.equal((await listLeads(db, org, origin))[0].links, null);
   await putSetting(db, org, "gridSize", "3").run();
   const next = await createReport(ctx, { ...input, email: "other@example.test" }, "hash");
-  assert.equal(JSON.parse((await leadReport(db, next!.leadToken))!.data!).points.length, 9);
+  assert.equal(JSON.parse((await leadReport(db, next!.leadToken, next!.ownerSecret))!.data!).points.length, 9);
 });
 test("a zero spend cap retains a pending lead before a paid lookup", async () => {
   const ctx = context();
@@ -124,6 +125,15 @@ test("public POST redirects with an independent token, hashes the IP and publish
     assert.match(await offline.text(), /not accepting requests right now/);
     assert.equal(await db.prepare("SELECT 1 FROM leads").first(), null);
     env.LEAD_WORKSPACE_ID = process.env.LEAD_WORKSPACE_ID = "o";
+    const salt = env.HEATMAPSEO_SECRET;
+    delete process.env.HEATMAPSEO_SECRET;
+    delete process.env.OPENLOCAL_SECRET;
+    env.HEATMAPSEO_SECRET = "";
+    const missing = await POST(make(input));
+    assert.equal(missing.status, 503);
+    assert.deepEqual(await missing.json(), { error: "We’re not accepting requests right now." });
+    assert.equal(await db.prepare("SELECT 1 FROM leads").first(), null);
+    env.HEATMAPSEO_SECRET = salt;
     const response = await POST(make(input));
     assert.equal(response.status, 303);
     assert.match(response.headers.get("location")!, /^\/free-report\/r\/[\w-]{32}$/);
@@ -132,7 +142,22 @@ test("public POST redirects with an independent token, hashes the IP and publish
     const receipt = repeat.headers.get("location")!;
     assert.match(receipt, /^\/free-report\/r\/[\w-]{32}$/);
     assert.notEqual(receipt, response.headers.get("location"));
-    assert.equal(await leadReport(db, receipt.split("/").pop()!), null);
+    function owner(res: Response, location: string) {
+      const token = location.split("/").pop()!;
+      const cookie = res.headers.get("set-cookie")!;
+      const match = cookie.match(/^__Secure-lead-([\w-]{32})=([\w-]{32}); Path=\/free-report; Max-Age=86400; HttpOnly; Secure; SameSite=Lax$/);
+      assert.equal(match?.[1], token);
+      return { token, secret: match![2] };
+    }
+    const first = owner(response, response.headers.get("location")!);
+    const other = owner(repeat, receipt);
+    assert.notEqual(first.secret, other.secret);
+    assert.equal(await leadReport(db, first.token), null);
+    assert.equal(await leadReport(db, first.token, other.secret), null);
+    assert.equal(await leadReport(db, other.token, other.secret), null);
+    assert.ok((await leadReport(db, first.token, first.secret))?.data);
+    const stored = await db.prepare("SELECT owner_hash FROM leads").first<{ owner_hash: string }>();
+    assert.equal(stored?.owner_hash, await sha256Hex(first.secret));
     const submit = async () => {
       const req = make({ ...input, email: "second@example.test" });
       req.headers.set("accept", "application/json");
@@ -141,6 +166,7 @@ test("public POST redirects with an independent token, hashes the IP and publish
       const data = await result.json();
       assert.deepEqual(Object.keys(data), ["location"]);
       assert.match(data.location, /^\/free-report\/r\/[\w-]{32}$/);
+      owner(result, data.location);
       return data.location;
     };
     assert.notEqual(await submit(), await submit());
@@ -188,7 +214,13 @@ test("a live-shaped scan queues tasks with a local stand-in and makes no externa
 });
 
 import { mockProvider } from "../tools/geogrid/providers/mock-provider";
-import { readBudget, reserveLead } from "../lib/server/spend";
+import { lookupUsd, readBudget, reserveLead, spendByDay, spendSummary } from "../lib/server/spend";
+
+const originalSearch = mockProvider.searchBusinesses;
+const paidSearch: typeof originalSearch = async (query, near, onCharge) => {
+  onCharge?.(0.002);
+  return originalSearch(query, near);
+};
 
 function paidContext(): AgentCtx {
   return { ...context(), demo: false, keys: { demo: false, own: { login: "fixture", password: "fixture" } } };
@@ -196,7 +228,7 @@ function paidContext(): AgentCtx {
 
 test("concurrent paid reports reserve the last available lookup and grid before calling the provider", async (t) => {
   const ctx = paidContext();
-  const search = t.mock.method(mockProvider, "searchBusinesses");
+  const search = t.mock.method(mockProvider, "searchBusinesses", paidSearch);
   await putSetting(ctx.db, ctx.org, "spend_cap_usd", "0.0314").run();
   const submit = (i: number) => createReport(ctx, { ...input, email: i + "@example.test" }, String(i));
   const reports = await Promise.all(Array.from({ length: 6 }, (_, i) => submit(i)));
@@ -211,7 +243,7 @@ test("concurrent paid reports reserve the last available lookup and grid before 
 
 test("concurrent lead scans stop at the default daily maximum", async (t) => {
   const ctx = paidContext();
-  const search = t.mock.method(mockProvider, "searchBusinesses");
+  const search = t.mock.method(mockProvider, "searchBusinesses", paidSearch);
   const results = await Promise.all(Array.from({ length: 27 }, (_, i) =>
     createReport(ctx, { ...input, email: i + "@example.test" }, String(i))));
   assert.equal(results.filter(r => r?.status === "running").length, 25);
@@ -225,7 +257,7 @@ test("failed lookup releases the reservation and a failed queue retains only the
   const search = t.mock.method(mockProvider, "searchBusinesses", async () => { throw Error("offline"); });
   assert.equal((await createReport(ctx, input, "a"))?.status, "failed");
   assert.equal((await readBudget(ctx.db, ctx.payer)).spentUsd, 0);
-  search.mock.restore();
+  search.mock.mockImplementation(paidSearch);
   await ctx.db.prepare("CREATE TRIGGER fail_queue BEFORE INSERT ON scans BEGIN SELECT RAISE(ABORT,'failed'); END").run();
   assert.equal((await createReport(ctx, { ...input, email: "next@example.test" }, "b"))?.status, "failed");
   const budget = await readBudget(ctx.db, ctx.payer);
@@ -267,7 +299,7 @@ test("even short link resolution waits for a reservation", async (t) => {
 
 test("the reservation itself counts concurrent holds against the daily scan limit", async () => {
   const { db, payer } = paidContext();
-  const now = Date.now();
+  const now = Date.UTC(2026, 11, 15);
   const ids = ["first", "second"];
   for (const id of ids) {
     await db.prepare(
@@ -277,5 +309,69 @@ test("the reservation itself counts concurrent holds against the daily scan limi
   }
   const reserved = await Promise.all(ids.map(id => reserveLead(db, payer, id, 0.01, 1, now)));
   assert.equal(reserved.filter(Boolean).length, 1);
-  assert.equal((await readBudget(db, payer, now)).spentUsd, 0.01);
+  const expiry = now + 15 * 60_000;
+  assert.equal((await readBudget(db, payer, expiry - 1)).spentUsd, 0.01);
+  assert.equal((await readBudget(db, payer, expiry)).spentUsd, 0);
+  assert.equal((await spendSummary(db, payer.id, expiry)).monthUsd, 0);
+  assert.deepEqual(await spendByDay(db, payer.id, expiry), []);
+  await putSetting(db, payer.id, "spend_cap_usd", "0.01").run();
+  assert.ok(await reserveLead(db, payer, ids[reserved.indexOf(false)], 0.01, 1, expiry));
+});
+
+test("an expired hold cannot queue a scan, but its lookup is settled", async (t) => {
+  const ctx = paidContext();
+  let now = Date.UTC(2026, 11, 15);
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(mockProvider, "searchBusinesses", async (...args: Parameters<typeof paidSearch>) => {
+    now += 15 * 60_000;
+    return paidSearch(...args);
+  });
+  const result = await createReport(ctx, input, "hash");
+  assert.equal(result?.status, "pending_budget");
+  assert.equal(await ctx.db.prepare("SELECT 1 FROM scans").first(), null);
+  const budget = await readBudget(ctx.db, ctx.payer, now);
+  assert.equal(budget.spentUsd, 0.002);
+  assert.equal(budget.pendingUsd, 0);
+});
+
+test("identifiers and short links reserve Business Info plus Maps, then settle each call", async (t) => {
+  const place = "place_id:ChIJ1234567890123456";
+  const cid = "cid:1234567890123456789";
+  const short = "https://maps.app.goo.gl/test";
+  const item = { type: "maps_search", title: "Drain", latitude: 30, longitude: -97 };
+  const calls: string[] = [];
+  let tasks: object[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    calls.push(url);
+    if (url === short) return Response.redirect("https://www.google.com/maps?cid=1234567890123456789");
+    const task = tasks.shift();
+    if (!task) throw Error("connection dropped");
+    return Response.json({ status_code: 20000, tasks: [task] });
+  });
+  const found = { status_code: 20000, result: [{ items: [item] }] };
+  const empty = { status_code: 40102 };
+  async function run(business: string, cap: number, responses: object[], status: string, usd: number) {
+    const ctx = paidContext();
+    ctx.creds = { source: "own", dataforseo: ctx.keys!.own };
+    await putSetting(ctx.db, ctx.org, "spend_cap_usd", String(cap)).run();
+    calls.length = 0;
+    tasks = responses;
+    const result = await createReport(ctx, { ...input, business }, "hash");
+    assert.equal(result?.status, status);
+    assert.equal((await readBudget(ctx.db, ctx.payer)).spentUsd, usd);
+  }
+  for (const business of [place, cid, short]) {
+    assert.equal(lookupUsd(business), 0.0074);
+    await run(business, 0.0367, [], "pending_budget", 0);
+    assert.equal(calls.length, 0);
+  }
+  await run(place, 0.0368, [found], "running", 0.0054);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0], /my_business_info/);
+  await run(short, 0.0368, [empty, found], "running", 0.0074);
+  assert.match(calls[1], /my_business_info/);
+  assert.match(calls[2], /maps\/live/);
+  await run(cid, 0.0368, [empty, { status_code: 40000, cost: 0 }], "failed", 0.0054);
+  await run(cid, 0.0368, [empty], "failed", 0.0074);
+  await run(place, 0.0368, [{ ...found, cost: 0.004 }], "running", 0.004);
 });

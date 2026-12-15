@@ -28,8 +28,11 @@ export interface RankProvider {
   id: ProviderId;
   rank(req: RankRequest): Promise<PointRanking[]>;
   /** Free text, a Google Maps URL, a Place ID, a CID or "lat,lng". */
-  searchBusinesses(query: string, near?: LatLng): Promise<Business[]>;
+  searchBusinesses(query: string, near?: LatLng, onCharge?: (usd: number) => void): Promise<Business[]>;
 }
+
+export const BUSINESS_INFO_USD = 0.0054;
+export const MAPS_LOOKUP_USD = 0.002;
 
 /** Default Maps zoom for a grid point. 14z ≈ a few miles across, close to what a phone shows for "near me". */
 export const DEFAULT_ZOOM = 14;

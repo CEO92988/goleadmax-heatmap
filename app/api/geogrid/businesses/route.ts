@@ -30,11 +30,13 @@ export async function GET(request: Request) {
     const refused = capMessage(await readBudget(db, ws), usd);
     if (refused) return Response.json({ provider: provider.id, businesses: [], error: refused }, { status: 402 });
   }
+  let billed = 0;
   try {
-    const businesses = await provider.searchBusinesses(q, near);
-    await charge(db, ws.id, LOOKUP_TOOL, monthKey(), usd);
+    const businesses = await provider.searchBusinesses(q, near, cost => { billed += cost; });
     return Response.json({ provider: provider.id, businesses });
   } catch (e) {
     return Response.json({ provider: provider.id, businesses: [], error: e instanceof Error ? e.message : "Search failed" }, { status: 502 });
+  } finally {
+    await charge(db, ws.id, LOOKUP_TOOL, monthKey(), billed);
   }
 }
