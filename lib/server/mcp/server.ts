@@ -63,8 +63,9 @@ const findBusiness = tool({
       const refused = capMessage(await readBudget(ctx.db, ctx.payer), usd);
       if (refused) throw new SpendCapError(refused);
     }
-    const found = await provider.searchBusinesses(query, args.near);
-    await charge(ctx.db, ctx.org, LOOKUP_TOOL, monthKey(), usd);
+    let billed = 0;
+    const found = await provider.searchBusinesses(query, args.near, cost => { billed += cost; })
+      .finally(() => charge(ctx.db, ctx.org, LOOKUP_TOOL, monthKey(), billed));
     if (!found.length) return "No listing matched. Try the exact name with the city, or paste the business's Google Maps link.";
     return [`${found.length} listing${found.length === 1 ? "" : "s"}. Pass the chosen object unchanged as \`business\`.${ctx.demo ? ` ${DEMO_NOTE}` : ""}`, ...found.map((b) => JSON.stringify({ id: b.id, name: b.name, address: b.address, lat: b.lat, lng: b.lng, placeId: b.placeId, cid: b.cid, rating: b.rating, reviews: b.reviews, category: b.category }))].join("\n");
   },

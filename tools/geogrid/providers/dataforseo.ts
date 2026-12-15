@@ -31,7 +31,7 @@
  */
 import { parseBusinessInput } from "../parse";
 import type { Business, Device, LatLng, Place, PointRanking, ScanSource } from "../types";
-import { DEFAULT_ZOOM, type RankProvider, type RankRequest } from "./provider";
+import { BUSINESS_INFO_USD, MAPS_LOOKUP_USD, DEFAULT_ZOOM, type RankProvider, type RankRequest } from "./provider";
 
 const API = "https://api.dataforseo.com/v3";
 /**
@@ -161,17 +161,14 @@ async function call(auth: string, path: string, body?: unknown): Promise<DfsResp
 export function createDataForSeoProvider(login: string, password: string): RankProvider {
   const auth = `Basic ${btoa(`${login}:${password}`)}`;
 
-  async function post(path: string, task: Record<string, unknown>): Promise<DfsItem[]> {
-    return (await postTask(path, task)).items;
-  }
-
   /** One Live task. Also returns what DataForSEO says it charged for it (USD). */
-  async function postTask(path: string, task: Record<string, unknown>): Promise<{ items: DfsItem[]; cost?: number }> {
+  async function postTask(path: string, task: Record<string, unknown>, onCharge?: (usd: number) => void): Promise<{ items: DfsItem[]; cost?: number }> {
     const json = await call(auth, path, [task]);
     const task0 = json.tasks?.[0];
     if (!task0) throw new Error("DataForSEO returned no task");
     // 40102 "No Search Results" is a valid answer: nothing ranks at this point, so the business isn't found there.
     const cost = typeof task0.cost === "number" ? task0.cost : undefined;
+    if (cost !== undefined) onCharge?.(cost);
     if (task0.status_code === 40102) return { items: [], cost };
     if (task0.status_code !== 20000) throw new Error(task0.status_message || `DataForSEO task status ${task0.status_code}`);
     return { items: task0.result?.[0]?.items ?? [], cost };
@@ -203,7 +200,17 @@ export function createDataForSeoProvider(login: string, password: string): RankP
       return out;
     },
 
-    async searchBusinesses(query, near) {
+    async searchBusinesses(query, near, onCharge) {
+      // Settle each call separately, even if parsing or the next call fails.
+      async function post(path: string, price: number, task: Record<string, unknown>) {
+        let billed = price;
+        try {
+          return (await postTask(path, task, cost => { billed = cost; })).items;
+        } finally {
+          onCharge?.(billed);
+        }
+      }
+
       const input = parseBusinessInput(query);
 
       if (input.kind === "coords" && input.lat !== undefined && input.lng !== undefined) {
@@ -212,7 +219,7 @@ export function createDataForSeoProvider(login: string, password: string): RankP
       }
 
       if (input.placeId || input.cid) {
-        const items = await post("/business_data/google/my_business_info/live", {
+        const items = await post("/business_data/google/my_business_info/live", BUSINESS_INFO_USD, {
           keyword: input.placeId ? `place_id:${input.placeId}` : `cid:${input.cid}`,
           location_code: 2840,
           language_code: "en",
@@ -223,7 +230,7 @@ export function createDataForSeoProvider(login: string, password: string): RankP
 
       const text = input.name ?? query;
       const at = input.lat !== undefined && input.lng !== undefined ? { lat: input.lat, lng: input.lng } : near;
-      const items = await post("/serp/google/maps/live/advanced", {
+      const items = await post("/serp/google/maps/live/advanced", MAPS_LOOKUP_USD, {
         keyword: text,
         ...(at ? { location_coordinate: `${coord(at.lat)},${coord(at.lng)},13z` } : { location_code: 2840 }),
         language_code: "en",

@@ -8,7 +8,7 @@ export function Poll() {
     return () => clearInterval(timer);
   }, [router]);
   return (
-    <p role="status">We’re checking locations around your listing. This page updates automatically. Save the link to return later.</p>
+    <p role="status">While we prepare your report, this page updates automatically. Use this browser to check back within 24 hours.</p>
   );
 }
 export function Copy({ value, label }: { value: string; label: string }) {
