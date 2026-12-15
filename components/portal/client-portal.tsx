@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { CaretLeft, CaretRight, Check, DownloadSimple, X } from "@phosphor-icons/react";
+import { CaretLeft, CaretRight, Check, X } from "@phosphor-icons/react";
+import { Booking, PdfLink } from "@/components/branding/report";
 import { BrandMark, useBranding } from "@/components/branding/brand";
 import { Change } from "@/components/clients/parts";
 import { ScoreRing } from "@/components/gbp-audit/report";
@@ -9,7 +10,7 @@ import { GridMap, type GridMapHandle } from "@/components/geogrid/grid-map";
 import { MapControls } from "@/components/geogrid/map-chrome";
 import { MiniHeatmap, RankPin } from "@/components/geogrid/rank-pin";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { btnOutline, focusRing } from "@/components/ui/controls";
+import { focusRing } from "@/components/ui/controls";
 import { summarySentence, type PortalData, type PortalKeyword, type PortalRivals } from "@/lib/clients/portal";
 import { fmtDate, fmtDateYear, pct } from "@/lib/geogrid/format";
 import { activePoints, computeMetrics, gridLabel, ranksOf } from "@/tools/geogrid/grid";
@@ -81,28 +82,29 @@ function TopBar({ data }: { data: PortalData }) {
   );
 }
 
-function Hero({ data }: { data: PortalData }) {
+function Hero({ data, token }: { data: PortalData; token: string }) {
   const parts = data.summary ? summarySentence(data.summary) : [];
   const n = data.keywords.length;
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-5 border-b border-line pb-8 max-[720px]:grid-cols-1">
+    <div className="report-panel grid grid-cols-[minmax(0,1fr)_auto] items-start gap-5 max-[720px]:grid-cols-1">
       <div>
+        <p className="mb-2 text-small font-semibold text-fg-muted">Prepared for</p>
         <h1 className="text-[46px] leading-[1.05] font-medium tracking-[-.035em] [overflow-wrap:anywhere] text-fg-strong max-nav:text-[34px]">{data.name}</h1>
         <div className="mt-3 flex flex-wrap gap-x-[26px] gap-y-1.5 text-small text-fg-muted">
+          {data.demo && <span>Demo data</span>}
           {data.updatedAt && (
             <span className="inline-flex items-center gap-2">
-              <em aria-hidden className="text-[16px] leading-none not-italic">📅</em>Updated {fmtDateYear(data.updatedAt)}
+              Updated {fmtDateYear(data.updatedAt)}
             </span>
           )}
           {n > 0 && (
             <span className="inline-flex items-center gap-2">
-              <em aria-hidden className="text-[16px] leading-none not-italic">🔍</em>
               {n} keyword{n === 1 ? "" : "s"}
             </span>
           )}
           {data.nextAt && (
             <span className="inline-flex items-center gap-2">
-              <em aria-hidden className="text-[16px] leading-none not-italic">🔄</em>Next update {nextFmt.format(new Date(data.nextAt))}
+              Next update {nextFmt.format(new Date(data.nextAt))}
             </span>
           )}
         </div>
@@ -116,11 +118,7 @@ function Hero({ data }: { data: PortalData }) {
           </p>
         )}
       </div>
-      {data.pdf && (
-        <button type="button" onClick={() => window.print()} className={`${btnOutline} !h-10 !px-4 print:hidden`}>
-          <DownloadSimple weight="bold" className="size-4" /> Download PDF
-        </button>
-      )}
+      {data.pdf && <PdfLink token={token} />}
     </div>
   );
 }
@@ -247,7 +245,7 @@ function Heatmaps({ data }: { data: PortalData }) {
     setCurrent(i);
     setBack(0);
   };
-  const stepBtn = `grid size-7 place-items-center rounded-[7px] text-fg-muted hover:not-disabled:bg-hover hover:not-disabled:text-fg disabled:cursor-not-allowed disabled:opacity-30 ${focusRing}`;
+  const stepBtn = `grid size-10 place-items-center rounded-[7px] text-fg-muted hover:not-disabled:bg-hover hover:not-disabled:text-fg disabled:cursor-not-allowed disabled:opacity-30 ${focusRing}`;
 
   return (
     <section id="heatmaps" className="mt-14 scroll-mt-[84px] max-nav:mt-10 max-nav:scroll-mt-[124px]">
@@ -270,7 +268,7 @@ function Heatmaps({ data }: { data: PortalData }) {
                 Average rank
               </div>
               <div className="text-caption whitespace-nowrap text-fg-muted">
-                <b className="block font-mono text-[20px] leading-[26px] font-semibold tracking-[-.02em] text-fg-strong">{pct(m.solv)}</b>
+                <b className="block font-mono text-[20px] leading-[26px] font-semibold tracking-[-.02em] text-fg-strong">{m.n ? pct(m.solv) : "–"}</b>
                 In the top 3
               </div>
             </div>
@@ -286,10 +284,11 @@ function Heatmaps({ data }: { data: PortalData }) {
               </div>
             )}
           </div>
+          {(!m.n || !m.found) && <p className="px-5 pb-4 text-small text-fg-muted">{m.n ? `Not found in the first ${scan.depth} results at any checked spot.` : "No locations measured yet."}</p>}
           <div className="relative aspect-[1.18] border-t border-line bg-map-land max-nav:aspect-square">
             <GridMap className="absolute inset-0" grid={scan.grid} points={points} pins={pins} business={scan.business} padding={{ top: 28, right: 28, bottom: 28, left: 28 }} fitKey={`${k.keyword}|${idx}`} popKey={scan.id} onReady={setHandle} />
             <div className="absolute top-3 right-3 z-10 print:hidden">
-              <MapControls handle={handle} grid={scan.grid} />
+              {handle && <MapControls handle={handle} grid={scan.grid} />}
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line px-5 py-3 text-caption text-fg-muted max-nav:px-4">
@@ -550,14 +549,14 @@ function Footer({ credit }: { credit: boolean }) {
  * this only draws it and lets the client switch keywords and step through scans.
  * `credit`: the "Powered by HeatmapSEO" line in the footer.
  */
-export function ClientPortal({ data, credit }: { data: PortalData; credit: boolean }) {
+export function ClientPortal({ data, credit, token }: { data: PortalData; credit: boolean; token: string }) {
   const reports = [data.audit && <Profile key="a" a={data.audit} />, data.reviews && <Reviews key="r" r={data.reviews} />, data.citations && <Citations key="c" c={data.citations} />, data.ai && <Ai key="ai" a={data.ai} />].filter(Boolean);
   const nothing = !data.sections.heatmaps && !data.sections.trend && !reports.length;
   return (
     <div className="min-h-dvh bg-bg">
       <TopBar data={data} />
       <main className="mx-auto max-w-[1184px] px-8 pt-10 pb-8 max-nav:px-4 max-nav:pt-6 max-nav:pb-4">
-        <Hero data={data} />
+        <Hero data={data} token={token} />
         {data.sections.trend && <Trend data={data} />}
         {data.sections.heatmaps && <Heatmaps data={data} />}
         {data.sections.trend && data.keywords.length > 1 && (
@@ -570,7 +569,8 @@ export function ClientPortal({ data, credit }: { data: PortalData; credit: boole
           </section>
         )}
         {reports.length > 0 && <div className="mt-14 grid grid-cols-2 gap-x-[18px] gap-y-11 max-nav:mt-10 max-nav:grid-cols-1 max-nav:gap-10 print:grid-cols-1">{reports}</div>}
-        {nothing && <p className="mt-10 text-small text-fg-muted">The first results show up here soon.</p>}
+        {nothing && <p className="mt-10 text-small text-fg-muted">No scans are available for this report yet.</p>}
+        <Booking />
       </main>
       <Footer credit={credit} />
     </div>

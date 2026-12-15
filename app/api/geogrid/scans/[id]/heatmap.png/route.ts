@@ -17,5 +17,5 @@ export async function GET(req: Request, ctx: RouteContext<"/api/geogrid/scans/[i
   const found = SCAN_ID.test(id) ? await workspaceHeatmap(db, ws.id, ws.plan, id) : null;
   if (!found) return json({ error: "Not found" }, 404);
   const url = new URL(req.url);
-  return heatmapPngResponse(found.scan, found.orgId, found.brand, { origin: url.origin, audience: "private", download: url.searchParams.has("download") });
+  return heatmapPngResponse(found.scan, found.orgId, found.brand, { format: url.searchParams.get("format") === "story" ? "story" : "standard", origin: url.origin, audience: "private", download: url.searchParams.has("download") });
 }

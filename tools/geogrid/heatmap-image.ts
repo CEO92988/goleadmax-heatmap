@@ -8,12 +8,15 @@
  * turns them into the element tree satori draws (no JSX, so Node can run the tests). No Next.js or server imports.
  */
 import { createElement, type CSSProperties, type ReactElement, type ReactNode } from "react";
+import { rasterReportLogo } from "../../lib/branding/report-logo";
+import { bookingUrl, qrGraphic } from "../../lib/branding/qr";
+import { insights, leaderboard } from "./insights";
 import { activePoints, fmtNum, ranksOf, scanMetrics } from "./grid";
 import { DEVICE_LABEL, deviceOf, SOURCE_LABEL, sourceOf } from "./scan";
 import type { Scan } from "./types";
 
 /** Bump when the picture changes, so images cached under the old look are drawn again. */
-export const HEATMAP_RENDER_VERSION = 1;
+export const HEATMAP_RENDER_VERSION = 3;
 
 export const IMAGE_WIDTH = 1200;
 const HEAD = 168;
@@ -39,7 +42,20 @@ export const RANK_SCALE: readonly { rank: number; bg: string; fg: string }[] = [
 ];
 
 /** The light theme's ink and lines (app/globals.css). */
-const INK = { strong: "#232323", fg: "#3d3d3d", muted: "#5c5c5c", subtle: "#7f7f7f", border: "rgba(61,61,61,0.13)", borderStrong: "#d1d5db", line: "rgba(61,61,61,0.07)", land: "#f3f2ee", bad: "#d2333f", none: "#5e5e58", warnBg: "#fdf3d8", warn: "#9a6400" };
+const INK = {
+  strong: "#232323",
+  fg: "#3d3d3d",
+  muted: "#5c5c5c",
+  subtle: "#7f7f7f",
+  border: "rgba(61,61,61,0.13)",
+  borderStrong: "#d1d5db",
+  line: "rgba(61,61,61,0.07)",
+  land: "#f3f2ee",
+  bad: "#d2333f",
+  none: "#5e5e58",
+  warnBg: "#fdf3d8",
+  warn: "#9a6400",
+};
 
 const toLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
 const toGamma = (c: number) => (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055);
@@ -50,15 +66,29 @@ function oklab(hex: string): [number, number, number] {
   const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
   const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
   const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
-  return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s];
+  return [
+    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+  ];
 }
 
 function fromOklab([L, a, b]: [number, number, number]): string {
   const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
   const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
   const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
-  const rgb = [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s];
-  return `#${rgb.map((c) => Math.round(Math.min(1, Math.max(0, toGamma(c))) * 255).toString(16).padStart(2, "0")).join("")}`;
+  const rgb = [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+  ];
+  return `#${rgb
+    .map((c) =>
+      Math.round(Math.min(1, Math.max(0, toGamma(c))) * 255)
+        .toString(16)
+        .padStart(2, "0"),
+    )
+    .join("")}`;
 }
 
 /** `a` and `b` mixed in OKLab, `t` of the way to `b`: CSS color-mix(in oklab, b t%, a). */
@@ -71,7 +101,10 @@ export function mixOklab(a: string, b: string, t: number): string {
 /** A rank's pin colours as hex, matching rankColors in tools/geogrid/scale.ts. */
 export function pinColors(rank: number): { bg: string; fg: string } {
   const r = Math.max(1, rank);
-  const k = Math.max(0, RANK_SCALE.findIndex((s, n) => n < RANK_SCALE.length - 1 && r <= RANK_SCALE[n + 1].rank));
+  const k = Math.max(
+    0,
+    RANK_SCALE.findIndex((s, n) => n < RANK_SCALE.length - 1 && r <= RANK_SCALE[n + 1].rank),
+  );
   const lo = RANK_SCALE[k];
   const hi = RANK_SCALE[k + 1];
   const t = Math.min(1, (r - lo.rank) / (hi.rank - lo.rank));
@@ -99,6 +132,9 @@ export interface ImagePin {
 }
 
 export interface HeatmapLayout {
+  headline: string;
+  rivals: ReturnType<typeof leaderboard>;
+  depth: number;
   width: number;
   height: number;
   pins: ImagePin[];
@@ -143,6 +179,9 @@ export function heatmapLayout(scan: Scan): HeatmapLayout {
   const m = scanMetrics(scan);
   const running = scan.status === "running";
   return {
+    headline: insights(scan).headline,
+    rivals: leaderboard(scan),
+    depth: scan.depth,
     width: IMAGE_WIDTH,
     height: IMAGE_HEIGHT,
     pins,
@@ -151,7 +190,13 @@ export function heatmapLayout(scan: Scan): HeatmapLayout {
     step,
     title: scan.business.name,
     keyword: scan.keyword,
-    details: [dateOf(scan.createdAt), `${grid.size}×${grid.size} ${grid.shape === "circle" ? "circle" : "grid"}`, `${fmtNum(grid.spacing, 2)} ${grid.unit} apart`, SOURCE_LABEL[sourceOf(scan)], DEVICE_LABEL[deviceOf(scan)]],
+    details: [
+      dateOf(scan.createdAt),
+      `${grid.size}×${grid.size} ${grid.shape === "circle" ? "circle" : "grid"}`,
+      `${fmtNum(grid.spacing, 2)} ${grid.unit} apart`,
+      SOURCE_LABEL[sourceOf(scan)],
+      DEVICE_LABEL[deviceOf(scan)],
+    ],
     progress: running ? { done: scan.points.length, total: scan.total } : null,
     demo: scan.provider === "mock",
     stats: [
@@ -172,146 +217,147 @@ export interface ImageBrand {
   /** "#rrggbb": a band across the top. */
   color: string | null;
   footer: string | null;
+  bookingUrl?: string;
+  hideBranding?: boolean;
   /** "Made with HeatmapSEO" in the footer: on the hosted app, unless the link is white-labelled. */
   credit: boolean;
 }
 
 export const PLAIN_BRAND: ImageBrand = { name: null, logo: null, color: null, footer: null, credit: false };
 
-const DRAWABLE_LOGO = /^data:image\/(?:png|jpeg|svg\+xml);base64,/;
 
 type Style = CSSProperties & Record<string, unknown>;
 const box = (style: Style, ...children: ReactNode[]): ReactElement => createElement("div", { style: { display: "flex", ...style } }, ...children);
 
-const STORE_ICON = "M232 96a7.9 7.9 0 0 0-.3-2.2l-14.3-50.2A16.1 16.1 0 0 0 202 32H54a16.1 16.1 0 0 0-15.4 11.6L24.3 93.8A7.9 7.9 0 0 0 24 96v16a40 40 0 0 0 16 32v72a8 8 0 0 0 8 8h160a8 8 0 0 0 8-8v-72a40 40 0 0 0 16-32Zm-32 112H56v-57.3a40 40 0 0 0 40-12.3 40 40 0 0 0 64 0 40 40 0 0 0 40 12.3Z";
-
-function pin(p: ImagePin): ReactElement {
-  if (p.kind === "pending") {
-    const s = Math.max(7, Math.round(p.d * 0.26));
-    return box({ position: "absolute", left: p.x - s / 2, top: p.y - s / 2, width: s, height: s, borderRadius: s, background: p.bg, border: "2px solid #ffffff" });
-  }
-  // Found pins are plain discs (a white ring on each costs about 60 KB at 21×21); #1 keeps it, inside its second ring.
-  const ring = p.kind === "rank" ? (p.first ? "#ffffff" : p.bg) : p.kind === "error" ? INK.bad : INK.borderStrong;
-  const size = p.label.length >= 3 ? 0.33 : 0.41;
-  const disc = box(
-    { position: "absolute", left: p.x - p.d / 2, top: p.y - p.d / 2, width: p.d, height: p.d, borderRadius: p.d, background: p.bg, color: p.fg, border: `2px solid ${ring}`, alignItems: "center", justifyContent: "center", fontSize: Math.round(p.d * size), fontWeight: p.kind === "rank" ? 600 : 500, letterSpacing: -0.5 },
-    p.label,
-  );
-  if (!p.first) return disc;
-  // #1: a second ring in the pin's own colour, drawn as a larger disc behind it (no shadow filter).
-  const o = p.d + 6;
-  return box({ position: "absolute", left: 0, top: 0, width: 0, height: 0 }, box({ position: "absolute", left: p.x - o / 2, top: p.y - o / 2, width: o, height: o, borderRadius: o, background: p.bg }), disc);
+export type ImageFormat = "standard" | "story" | "og";
+export function imageLayout(scan: Scan, format: ImageFormat = "standard") {
+  return { ...heatmapLayout(scan), ...(format === "story" ? { width: 1080, height: 1920 } : format === "og" ? { height: 630 } : {}) };
 }
 
-/** The business's location: a dark badge with a shop on the centre pin's corner, as on the app's map. */
-function badge(p: ImagePin): ReactElement {
-  const s = Math.max(20, Math.round(p.d * 0.46));
-  const off = p.d * 0.36;
+export function heatColor(p: ImagePin) {
+  if (p.kind === "none") return "#ff4756";
+  if (p.kind !== "rank") return "#64646e";
+  const r = Number(p.label);
+  return r <= 3 ? "#2bff6b" : r <= 7 ? "#ffda47" : r <= 10 ? "#ff923e" : "#ff6262";
+}
+const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
+const muted = "#aaaab4";
+const white = "#f5f5f5";
+const panel = "#111116";
+const at = (left: number, top: number): Style => ({ position: "absolute", left, top });
+function line(x: number, y: number, text: string, size: number, color = white, width = 1100) {
   return box(
-    { position: "absolute", left: p.x + off - s / 2, top: p.y - off - s / 2, width: s, height: s, borderRadius: s, background: INK.strong, border: "2px solid #ffffff", alignItems: "center", justifyContent: "center" },
-    createElement("svg", { width: Math.round(s * 0.55), height: Math.round(s * 0.55), viewBox: "0 0 256 256", fill: "#ffffff" }, createElement("path", { d: STORE_ICON })),
+    {
+      ...at(x, y),
+      width,
+      fontSize: size,
+      fontWeight: size >= 32 ? 700 : 500,
+      color,
+      whiteSpace: "nowrap",
+      overflow: "hidden",
+      textOverflow: "ellipsis",
+    },
+    text,
   );
 }
-
-function chip(text: string, bg: string, fg: string): ReactElement {
-  return box({ padding: "6px 14px", borderRadius: 999, background: bg, color: fg, fontSize: 17, fontWeight: 600 }, text);
-}
-
-function header(l: HeatmapLayout, brand: ImageBrand): ReactElement {
-  const band = brand.color ? 8 : 0;
-  const logo = brand.logo && DRAWABLE_LOGO.test(brand.logo) ? brand.logo : null;
-  const mark = logo
-    ? createElement("img", { src: logo, height: 52, style: { maxWidth: 240, objectFit: "contain" } })
-    : brand.name
-      ? box({ fontSize: 22, fontWeight: 700, color: INK.strong, maxWidth: 300 }, brand.name)
-      : null;
-  const chips = [l.progress ? chip(`Scanning · ${l.progress.done} of ${l.progress.total} points`, INK.warnBg, INK.warn) : null, l.demo ? chip("Demo data", "#f3f3f1", INK.muted) : null].filter(Boolean);
+function mapPanel(l: HeatmapLayout, x: number, y: number, size: number) {
+  const scale = size / MAP;
   return box(
-    { flexDirection: "column", height: HEAD, borderBottom: `1px solid ${INK.border}` },
-    band ? box({ height: band, background: brand.color! }) : null,
-    box(
-      { flex: 1, alignItems: "center", justifyContent: "space-between", padding: "0 56px", gap: 32 },
+    { ...at(x, y), width: size, height: size, background: panel, borderRadius: 30, border: "1px solid #34343c" },
+    ...l.pins.map((p) => {
+      const d = Math.min(size / 6, l.step * 0.68 * scale);
+      const left = size / 2 + (p.x - IMAGE_WIDTH / 2) * scale - d / 2,
+        top = size / 2 + (p.y - HEAD - MAP / 2) * scale - d / 2;
+      const bg = heatColor(p);
+      // Concentric low-opacity halos avoid a blur filter per point in resvg.
+      return box(
+        {
+          ...at(left, top),
+          width: d,
+          height: d,
+          borderRadius: d,
+          background: bg,
+          alignItems: "center",
+          justifyContent: "center",
+          fontWeight: 700,
+          fontSize: d * 0.44,
+          color: "#0a0a0c",
+        },
+        ...[1.55, 1.32, 1.15].map((f) =>
+          box({ ...at(((1 - f) * d) / 2, ((1 - f) * d) / 2), width: d * f, height: d * f, borderRadius: d, background: bg, opacity: 0.09 }),
+        ),
+        p.label,
+      );
+    }),
+  );
+}
+export function heatmapTree(l: HeatmapLayout, b: ImageBrand) {
+  const story = l.height === 1920,
+    og = l.height === 630;
+  const accent = b.color || "#2bff6b";
+  const src = rasterReportLogo(b.logo);
+  const logo = src ? createElement("img", { src, width: 180, height: 54, style: { objectFit: "contain" } }) : null;
+  const name = b.name || (b.hideBranding ? "Local Rank Report" : "GoLeadMax by CEO929 Business Solutions");
+  const url = bookingUrl(b.bookingUrl);
+  const qr = qrGraphic(url);
+  const side = story ? 984 : 436;
+  const x = story ? 48 : 716,
+    y = story ? 1280 : 350;
+  const qrSize = qr.size * Math.max(2, Math.floor((story ? 196 : 164) / qr.size));
+  const cta = story ? 1580 : 1018;
+  const rows = l.rivals.length
+    ? [{ name: l.title, avg: l.stats[0].value }, ...l.rivals.map((r) => ({ name: r.name, avg: r.avgRank.toFixed(1) }))]
+    : [];
+  const status = [l.demo ? "DEMO DATA" : "", l.progress ? `Collecting ${l.progress.done}/${l.progress.total}` : ""].filter(Boolean).join("   /   ");
+  return box(
+    { width: l.width, height: l.height, background: "#0a0a0c", fontFamily: "Inter Tight", color: white },
+    box({ ...at(0, 0), width: l.width, height: 8, background: accent }),
+    logo ? box(at(48, 36), logo) : line(48, 42, name, 26, accent, og ? 570 : side + 560),
+    status && line(og ? 48 : l.width - 385, og ? 96 : 42, status, 21, muted, 330),
+    line(48, og ? 155 : 110, "Prepared for " + l.title, og ? 32 : 36, white, og ? 570 : l.width - 96),
+    line(48, og ? 218 : 164, l.keyword + "   /   " + l.details[0], 26, muted, og ? 560 : l.width - 96),
+    og
+      ? box({ ...at(48, 298), width: 560, fontWeight: 700, fontSize: 66, letterSpacing: -2 }, l.headline)
+      : line(48, 218, l.headline, story ? 56 : 62, white, l.width - 96),
+    mapPanel(l, og ? 650 : 48, og ? 64 : story ? 324 : 350, og ? 504 : story ? 910 : 630),
+    !og &&
       box(
-        { flexDirection: "column", flex: 1, minWidth: 0, gap: 6 },
-        box({ fontSize: 40, fontWeight: 700, color: INK.strong, letterSpacing: -0.8, lineHeight: 1.1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }, l.title),
-        box({ fontSize: 24, fontWeight: 600, color: INK.fg, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }, `“${l.keyword}”`),
-        box({ fontSize: 17, fontWeight: 500, color: INK.subtle, whiteSpace: "nowrap" }, l.details.join("  ·  ")),
-      ),
-      mark || chips.length ? box({ flexDirection: "column", alignItems: "flex-end", gap: 12 }, mark, ...chips) : null,
-    ),
-  );
-}
-
-function map(l: HeatmapLayout): ReactElement {
-  const cx = IMAGE_WIDTH / 2;
-  const cy = MAP / 2;
-  const reach = (l.size / 2) * l.step;
-  const outline = l.shape === "circle" ? { borderRadius: reach * 2 } : { borderRadius: 18 };
-  const center = l.pins.find((p) => p.center);
-  // Faint lines halfway between points, like a street grid under the pins. Plain boxes: a repeating
-  // background would cost satori and resvg far more time.
-  const lines: ReactElement[] = [];
-  const first = (c: number) => ((c - l.step / 2) % l.step + l.step) % l.step;
-  for (let x = first(cx); x < IMAGE_WIDTH; x += l.step) lines.push(box({ position: "absolute", left: Math.round(x), top: 0, width: 1, height: MAP, background: INK.line }));
-  for (let y = first(cy); y < MAP; y += l.step) lines.push(box({ position: "absolute", left: 0, top: Math.round(y), width: IMAGE_WIDTH, height: 1, background: INK.line }));
-  return box(
-    { position: "relative", width: IMAGE_WIDTH, height: MAP, background: INK.land },
-    ...lines,
-    // The grid's footprint, a shade lighter than the land around it.
-    box({ position: "absolute", left: cx - reach, top: cy - reach, width: reach * 2, height: reach * 2, background: "rgba(255,255,255,0.55)", border: `1px solid ${INK.border}`, ...outline }),
-    ...l.pins.map((p) => pin({ ...p, y: p.y - HEAD })),
-    center && center.kind !== "pending" ? badge({ ...center, y: center.y - HEAD }) : null,
-    // North arrow and scale bar, top left and bottom left.
-    box(
-      { position: "absolute", left: 28, top: 24, flexDirection: "column", alignItems: "center", color: INK.muted, fontSize: 15, fontWeight: 700 },
-      createElement("svg", { width: 18, height: 22, viewBox: "0 0 18 22" }, createElement("path", { d: "M9 0 L17 22 L9 17 L1 22 Z", fill: INK.muted })),
-      "N",
-    ),
-    box(
-      { position: "absolute", left: 28, bottom: 24, flexDirection: "column", gap: 6, color: INK.muted, fontSize: 15, fontWeight: 600 },
-      l.scale.label,
-      box({ width: l.scale.px, height: 8, borderLeft: `2px solid ${INK.muted}`, borderRight: `2px solid ${INK.muted}`, borderBottom: `2px solid ${INK.muted}` }),
-    ),
-  );
-}
-
-const LEGEND = 220;
-
-/** A legend entry: a small pin like the map's, and what it means. */
-const sample = (mark: string, ring: string, fg: string, text: string) =>
-  box({ alignItems: "center", gap: 8, fontSize: 15, fontWeight: 500, color: INK.subtle }, box({ width: 24, height: 24, borderRadius: 24, background: "#ffffff", border: `2px solid ${ring}`, alignItems: "center", justifyContent: "center", color: fg, fontSize: 13, fontWeight: 600 }, mark), text);
-
-function footer(l: HeatmapLayout, brand: ImageBrand): ReactElement {
-  const stops = RANK_SCALE.slice(0, 7).map((s) => `${s.bg} ${(((s.rank - 1) / 19) * 100).toFixed(1)}%`).join(", ");
-  const credit = [brand.footer, brand.credit ? "Made with HeatmapSEO" : null].filter(Boolean).join("  ·  ");
-  return box(
-    { height: FOOT, alignItems: "center", justifyContent: "space-between", padding: "0 56px", borderTop: `1px solid ${INK.border}`, gap: 40 },
-    box(
-      { gap: 48 },
-      ...l.stats.map((s) => box({ flexDirection: "column", gap: 4 }, box({ fontSize: 44, fontWeight: 700, color: INK.strong, letterSpacing: -1, lineHeight: 1 }, s.value), box({ fontSize: 16, fontWeight: 500, color: INK.subtle }, s.label))),
-    ),
-    box(
-      { flexDirection: "column", alignItems: "flex-end", gap: 12 },
-      box(
-        { alignItems: "center", gap: 16 },
-        box(
-          { flexDirection: "column", gap: 6, width: LEGEND },
-          box({ height: 10, borderRadius: 5, backgroundImage: `linear-gradient(to right, ${stops})` }),
-          // Each number under its own place on the scale (10 sits at 9/19 of the way, not halfway).
+        { ...at(x, y), width: side, height: story ? 290 : 630, flexDirection: "column" },
+        line(0, 0, l.details.slice(1, story ? 5 : 3).join("   /   "), 23, muted, side),
+        line(0, 44, `Top 3   ${l.stats[1].value}   ·   Found   ${l.stats[2].value}`, 32, white, side),
+        line(0, story ? 100 : 164, rows.length ? "BUSINESS   ·   AVERAGE RANK" : "AVERAGE RANK    " + l.stats[0].value, 18, muted, side),
+        ...rows.map((r, i) =>
           box(
-            { position: "relative", height: 18, fontSize: 14, fontWeight: 600, color: INK.subtle },
-            ...([1, 10, 20] as const).map((r) => box({ position: "absolute", top: 0, left: Math.round(((r - 1) / 19) * LEGEND) - 15, width: 30, justifyContent: "center" }, String(r))),
+            {
+              ...at(0, (story ? 128 : 210) + i * (story ? 34 : 66)),
+              width: side,
+              justifyContent: "space-between",
+              color: i ? white : accent,
+              fontSize: story ? 23 : 26,
+              fontWeight: 600,
+            },
+            box({ width: side - 90, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }, clip(r.name, story ? 56 : 23)),
+            box({}, r.avg),
           ),
         ),
-        sample("–", INK.borderStrong, INK.none, "Not found"),
-        l.pins.some((p) => p.kind === "error") ? sample("!", INK.bad, INK.bad, "Failed") : null,
+        line(0, story ? 266 : 495, `Not found (–) counts as ${l.depth + 1} in averages`, 20, muted, side),
+        !story && line(0, 560, l.details.slice(3).join("   /   "), 22, muted, side),
       ),
-      credit ? box({ fontSize: 14, fontWeight: 500, color: INK.subtle, maxWidth: 520, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }, credit) : null,
-    ),
+    !og &&
+      box(
+        { ...at(48, cta), width: l.width - 96, height: story ? 230 : 200, borderRadius: 24, background: panel, border: "1px solid #34343c" },
+        line(32, 30, "Free strategy call", 46, accent, 650),
+        box({ ...at(32, 100), width: l.width - 400, color: white, fontSize: url.length > 110 ? 16 : 26, wordBreak: "break-all" }, url),
+        box(
+          { ...at(l.width - 116 - qrSize, ((story ? 230 : 200) - qrSize) / 2), background: "#ffffff", width: qrSize, height: qrSize },
+          createElement(
+            "svg",
+            { width: qrSize, height: qrSize, viewBox: `0 0 ${qr.size} ${qr.size}` },
+            createElement("path", { fill: "#000000", d: qr.path }),
+          ),
+        ),
+      ),
+    !og &&
+      line(48, story ? 1840 : 1235, [b.footer, b.credit ? "Made with HeatmapSEO" : null].filter(Boolean).join("   /   "), 19, muted, l.width - 96),
   );
-}
-
-/** The element tree satori draws: header, map and footer, in the fonts lib/server/heatmap-png.ts loads ("Inter Tight"). */
-export function heatmapTree(l: HeatmapLayout, brand: ImageBrand = PLAIN_BRAND): ReactElement {
-  return box({ width: l.width, height: l.height, flexDirection: "column", background: "#ffffff", fontFamily: "Inter Tight", color: INK.fg }, header(l, brand), map(l), footer(l, brand));
 }

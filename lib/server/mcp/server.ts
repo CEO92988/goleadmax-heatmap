@@ -22,6 +22,7 @@ import { dataForSeoAccount } from "../account";
 import { plansOn } from "../billing-env";
 import { saasReady } from "../portal-domains";
 import { saasEnv } from "../saas-env";
+import { mapsQuery } from "../maps-query";
 import { capMessage, charge, LOOKUP_TOOL, lookupUsd, monthKey, readBudget, SpendCapError, spendSummary } from "../spend";
 import { aiVisibilityTools } from "./ai-visibility";
 import { citationTools } from "./citations";
@@ -55,12 +56,13 @@ const findBusiness = tool({
   openWorld: true,
   handler: async (args, ctx) => {
     const provider = getProvider(ctx.creds);
-    const usd = ctx.demo ? 0 : lookupUsd(args.query);
+    const query = ctx.demo ? args.query : await mapsQuery(args.query);
+    const usd = ctx.demo ? 0 : lookupUsd(query);
     if (usd) {
       const refused = capMessage(await readBudget(ctx.db, ctx.payer), usd);
       if (refused) throw new SpendCapError(refused);
     }
-    const found = await provider.searchBusinesses(args.query, args.near);
+    const found = await provider.searchBusinesses(query, args.near);
     await charge(ctx.db, ctx.org, LOOKUP_TOOL, monthKey(), usd);
     if (!found.length) return "No listing matched. Try the exact name with the city, or paste the business's Google Maps link.";
     return [`${found.length} listing${found.length === 1 ? "" : "s"}. Pass the chosen object unchanged as \`business\`.${ctx.demo ? ` ${DEMO_NOTE}` : ""}`, ...found.map((b) => JSON.stringify({ id: b.id, name: b.name, address: b.address, lat: b.lat, lng: b.lng, placeId: b.placeId, cid: b.cid, rating: b.rating, reviews: b.reviews, category: b.category }))].join("\n");

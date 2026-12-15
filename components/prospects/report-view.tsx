@@ -76,7 +76,7 @@ function DeleteButton({ id }: { id: string }) {
   );
 }
 
-export function ProspectView({ id }: { id: string }) {
+export function ProspectView({ id, bookingUrl }: { id: string; bookingUrl?: string }) {
   const [bundle, setBundle] = useState<ProspectBundle | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
@@ -128,13 +128,13 @@ export function ProspectView({ id }: { id: string }) {
   );
 
   return (
-    <BrandingProvider value={branding}>
+    <div className="report-theme" data-report-theme="dark"><BrandingProvider value={{ ...branding, bookingUrl }}>
       <ProspectReport bundle={bundle} header={header} footer={<BrandFooter />} />
       {sharing && (
         <ShareLinkDialog token={token} endpoint={`/api/prospects/${encodeURIComponent(id)}/share`} onToken={(t) => setBundle((cur) => (cur ? { ...cur, prospect: { ...cur.prospect, shareToken: t } } : cur))} onClose={() => setSharing(false)}>
           A read-only page of this report, in your branding: the score, the next moves, the heatmaps and the competitors. No login, and it never shows what it cost or your other work. Anyone with the link can open it until you turn it off.
         </ShareLinkDialog>
       )}
-    </BrandingProvider>
+    </BrandingProvider></div>
   );
 }

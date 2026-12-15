@@ -1,3 +1,4 @@
+import { reportAsset } from "@/lib/server/report-assets";
 import { getDb, SHARE_TOKEN } from "@/lib/server/db";
 import { PORTAL_HOST_HEADER } from "@/lib/server/gate";
 import { heatmapPngResponse, sharedHeatmap } from "@/lib/server/heatmap-png";
@@ -14,6 +15,8 @@ const robots = { "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-ref
  */
 export async function GET(req: Request, ctx: RouteContext<"/share/[token]/heatmap.png">) {
   const { token } = await ctx.params;
+  const query = new URL(req.url).searchParams;
+  if (query.size) return reportAsset(req, token, query.get("format") ?? "");
   const db = SHARE_TOKEN.test(token) ? await getDb() : null;
   const shared = db ? await sharedHeatmap(db, token, req.headers.get(PORTAL_HOST_HEADER)) : null;
   if (!shared) return new Response("This link is off or doesn't exist.", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", ...robots } });

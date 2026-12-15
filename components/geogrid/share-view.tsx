@@ -2,12 +2,14 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { LinkBreak, X } from "@phosphor-icons/react";
-import { BrandCredit } from "@/components/branding/brand";
+import { Booking, PdfLink, Visibility } from "@/components/branding/report";
+import { shareAsset } from "@/lib/branding/assets";
+import { BrandFooter, BrandMark } from "@/components/branding/brand";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { focusRing } from "@/components/ui/controls";
 import { fmtDateYear, fmtTime } from "@/lib/geogrid/format";
 import { useMediaQuery } from "@/lib/geogrid/hooks";
-import { useViewSettings } from "@/lib/geogrid/view-settings";
+
 import { activePoints, competitorStats, computeMetrics, ranksOf } from "@/tools/geogrid/grid";
 import { rankPin, type PinDatum } from "@/tools/geogrid/scale";
 import { SharedCitations } from "@/components/citations/shared";
@@ -23,17 +25,6 @@ import { GridMap, type GridMapHandle } from "./grid-map";
 import { CompetitorsButton, MapControls } from "./map-chrome";
 import { OpenChip, SummaryCard, type KeywordOption } from "./summary-card";
 import { MapSkeleton } from "@/components/ui/skeleton";
-
-const Brand = () => (
-  <>
-    <span className="flex min-w-0 flex-1 flex-col justify-center gap-0.5">
-      <BrandCredit />
-    </span>
-    <div className="w-[96px]">
-      <ThemeToggle />
-    </div>
-  </>
-);
 
 /**
  * The public, read-only view behind a share link: one scan, or one GBP audit.
@@ -72,7 +63,26 @@ export function ShareView({ token }: { token: string }) {
   if (state.citations) return <SharedCitations run={state.citations} />;
   if (state.scans) return <SharedScans scans={state.scans} />;
   if (!state.scan) return <div className="h-dvh"><MapSkeleton /></div>;
-  return <SharedScan scan={state.scan} />;
+  return (
+    <main>
+      <header className="mx-auto flex max-w-6xl flex-wrap items-center gap-3 px-4 py-5">
+        <BrandMark />
+        <h1 className="min-w-0 flex-1 basis-48 text-title font-semibold">Prepared for {state.scan.business.name}</h1>
+        <PdfLink token={token} />
+        <ThemeToggle />
+      </header>
+      <div className="mx-auto max-w-6xl px-4 pb-5"><Visibility scan={state.scan} /></div>
+      <SharedScan scan={state.scan} />
+      <div className="mx-auto max-w-6xl px-4 pb-10">
+        <div className="mt-4 flex flex-wrap gap-6 text-small font-semibold print:hidden">
+          <a className="py-3" href={shareAsset(token,"story")} download="heatmap-story.png">Download story PNG</a>
+          <a className="py-3" href={`/share/${token}/heatmap.png`} download="heatmap.png">Download heatmap PNG</a>
+        </div>
+        <Booking />
+        <BrandFooter className="mt-5" />
+      </div>
+    </main>
+  );
 }
 
 /** A business link: every keyword's newest scan, switched in place like the app's keyword chips. */
@@ -84,12 +94,14 @@ function SharedScans({ scans }: { scans: Scan[] }) {
 }
 
 export function SharedScan({ scan, keywords, onPickKeyword }: { scan: Scan; keywords?: KeywordOption[]; onPickKeyword?: (id: string) => void }) {
-  const settings = useViewSettings();
+
   const desktop = useMediaQuery("(min-width: 1024px)");
   const [viewKey, setViewKey] = useState<string | null>(null);
   const [point, setPoint] = useState<number | null>(null);
   const [rivalsOpen, setRivalsOpen] = useState(false);
   const [handle, setHandle] = useState<GridMapHandle | null>(null);
+
+  useEffect(() => { handle?.map.scrollZoom.disable(); }, [handle]);
 
   const found = viewKey ? scan.places.findIndex((p) => p.key === viewKey) : -1;
   const viewIdx = found === -1 ? scan.targetIdx : found;
@@ -111,14 +123,13 @@ export function SharedScan({ scan, keywords, onPickKeyword }: { scan: Scan; keyw
   const panelOpen = selected !== null || rivalsOpen;
 
   return (
-    <div data-palette={settings.palette} className="relative h-dvh overflow-hidden bg-bg">
+    <div className="relative h-[78dvh] min-h-[550px] overflow-hidden bg-bg">
       <GridMap
         className="absolute inset-0"
         grid={scan.grid}
         points={points}
         pins={pins}
-        glow={settings.glow}
-        palette={settings.palette}
+        glow
         selected={selected}
         onPinClick={(i) => setPoint((cur) => (cur === i ? null : i))}
         business={scan.business}
@@ -142,7 +153,7 @@ export function SharedScan({ scan, keywords, onPickKeyword }: { scan: Scan; keyw
 
       <div className={`absolute top-3 z-10 flex flex-col items-end gap-2 transition-[right] duration-300 ${desktop && panelOpen ? "right-[396px]" : "right-3"}`}>
         {!panelOpen && <CompetitorsButton count={stats.length} onClick={() => setRivalsOpen(true)} />}
-        <MapControls handle={handle} grid={scan.grid} />
+        {handle && <MapControls handle={handle} grid={scan.grid} />}
       </div>
 
       <SummaryCard
@@ -162,7 +173,7 @@ export function SharedScan({ scan, keywords, onPickKeyword }: { scan: Scan; keyw
             <OpenChip open={scan.openAtScan} />
           </>
         }
-        actions={<Brand />}
+
         sheet={!desktop}
         underBar={false}
       />

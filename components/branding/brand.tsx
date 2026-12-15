@@ -5,7 +5,8 @@ import { MapPin } from "@phosphor-icons/react";
 import { focusRing } from "@/components/ui/controls";
 import { EMPTY_BRANDING, onColor, type Branding } from "@/lib/branding/types";
 
-const Ctx = createContext<Branding>(EMPTY_BRANDING);
+type ReportBrand = Branding & { bookingUrl?: string };
+const Ctx = createContext<ReportBrand>(EMPTY_BRANDING);
 
 /** The agency's branding for everything inside. */
 export const useBranding = () => useContext(Ctx);
@@ -20,7 +21,7 @@ export function brandStyle(b: Branding): React.CSSProperties | undefined {
  * Hands the branding down and applies its colour. `display: contents` keeps the
  * wrapper out of the layout; the variables still reach every child.
  */
-export function BrandingProvider({ value, children }: { value: Branding; children: React.ReactNode }) {
+export function BrandingProvider({ value, children }: { value: ReportBrand; children: React.ReactNode }) {
   return (
     <Ctx.Provider value={value}>
       <div className="contents" style={brandStyle(value)}>
@@ -33,10 +34,10 @@ export function BrandingProvider({ value, children }: { value: Branding; childre
 function HeatmapMark() {
   return (
     <span className="inline-flex items-center gap-1.5 text-small font-medium">
-      <span className="grid size-5 place-items-center rounded-full bg-inverse text-inverse-fg">
+      <span className="grid size-5 place-items-center rounded-full bg-accent text-accent-fg">
         <MapPin weight="fill" className="size-3" />
       </span>
-      HeatmapSEO
+      <span>GoLeadMax <small className="block text-fg-muted">by CEO929 Business Solutions</small></span>
     </span>
   );
 }
@@ -51,7 +52,7 @@ export function BrandMark({ branding }: { branding?: Branding }) {
   const b = branding ?? ctx;
   if (b.logo) {
     // eslint-disable-next-line @next/next/no-img-element
-    return <img src={b.logo} alt={b.name ?? "Logo"} className="block h-7 w-auto max-w-[180px] object-contain object-left" />;
+    return <img src={b.logo} alt={b.name ?? "Logo"} className="block h-7 w-auto max-w-[min(180px,100%)] object-contain object-left" />;
   }
   if (b.name) {
     return (

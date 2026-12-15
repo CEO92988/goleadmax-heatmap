@@ -9,12 +9,16 @@ import type { LayerSpecification, Map as MlMap, StyleSpecification } from "mapli
 const STYLE_URL = "https://tiles.openfreemap.org/styles/positron";
 
 let stylePromise: Promise<StyleSpecification> | null = null;
-export function loadBaseStyle() {
+export function loadBaseStyle(retry = false) {
+  if (retry) stylePromise = null;
   stylePromise ??= fetch(STYLE_URL).then((r) => {
     if (!r.ok) throw new Error(`Basemap style failed to load (${r.status})`);
     return r.json() as Promise<StyleSpecification>;
   });
-  stylePromise.catch(() => (stylePromise = null));
+  const request = stylePromise;
+  request.catch(() => {
+    if (stylePromise === request) stylePromise = null;
+  });
   return stylePromise;
 }
 

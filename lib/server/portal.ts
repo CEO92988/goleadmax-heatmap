@@ -28,11 +28,9 @@ interface Row {
 }
 
 function toSettings(r: Row): PortalSettings {
-  let hidden: string[] = [];
-  try {
-    const list = JSON.parse(r.hidden_keywords) as unknown;
-    if (Array.isArray(list)) hidden = list.filter((k): k is string => typeof k === "string");
-  } catch {}
+  const hidden: unknown = JSON.parse(r.hidden_keywords);
+  if (!Array.isArray(hidden) || !hidden.every((k) => typeof k === "string"))
+    throw new Error("Invalid portal hidden_keywords");
   return {
     on: !!r.enabled,
     sections: { heatmaps: !!r.show_heatmaps, trend: !!r.show_trend, audit: !!r.show_audit, reviews: !!r.show_reviews, citations: !!r.show_citations, ai: !!r.show_ai, rivals: !!r.show_rivals },
@@ -42,14 +40,10 @@ function toSettings(r: Row): PortalSettings {
   };
 }
 
-/** A client's portal switches. Defaults when none are saved, or when the table is missing. */
+/** Defaults apply only to a successful lookup with no saved switches. */
 export async function readPortal(db: D1, orgId: string, businessKey: string): Promise<PortalSettings> {
-  try {
-    const row = await db.prepare("SELECT * FROM client_portals WHERE org_id = ?1 AND business_key = ?2").bind(orgId, businessKey).first<Row>();
-    return row ? toSettings(row) : DEFAULT_PORTAL;
-  } catch {
-    return DEFAULT_PORTAL;
-  }
+  const row = await db.prepare("SELECT * FROM client_portals WHERE org_id = ?1 AND business_key = ?2").bind(orgId, businessKey).first<Row>();
+  return row ? toSettings(row) : DEFAULT_PORTAL;
 }
 
 export async function savePortal(db: D1, orgId: string, businessKey: string, s: PortalSettings, now = new Date().toISOString()) {
@@ -123,10 +117,38 @@ const rows = async <T>(db: D1, sql: string, ...args: unknown[]): Promise<T[]> =>
   }
 };
 
+// Exports need only the latest visible scan per keyword, from the same source
+// and history window as buildPortal. Keep full scan JSON out of the window sort.
+async function exportScans(db: D1, orgId: string, key: string, hidden: string[], limit: number) {
+  const { results } = await db.prepare(`
+    WITH recent AS (
+      SELECT id, keyword, created_at, json_extract(summary, '$.r') AS ranks,
+        CASE json_extract(summary, '$.source') WHEN 'pack' THEN 'pack' ELSE 'maps' END AS source
+      FROM scans WHERE org_id = ?1 AND business_key = ?2 AND status != 'running'
+      ORDER BY created_at DESC LIMIT 600
+    ), visible AS (
+      SELECT id, keyword, row_number() OVER (PARTITION BY keyword ORDER BY created_at DESC) AS position
+      FROM recent WHERE source = (SELECT source FROM recent ORDER BY created_at DESC LIMIT 1)
+        -- toSummary encodes failures as -1. A null rank is an answered point.
+        AND EXISTS (SELECT 1 FROM json_each(recent.ranks) WHERE value IS NOT -1)
+        AND keyword NOT IN (SELECT value FROM json_each(?3))
+    )
+    SELECT data FROM scans WHERE org_id = ?1 AND id IN (
+      SELECT id FROM visible WHERE position = 1 ORDER BY keyword COLLATE NOCASE LIMIT ?4
+    ) ORDER BY created_at DESC
+  `).bind(orgId, key, JSON.stringify(hidden), limit).all<{ data: string }>();
+  return results.map((row) => JSON.parse(row.data) as Scan);
+}
+
 /** Everything the portal shows for one business of one workspace, filtered by its switches. */
-export async function loadPortal(db: D1, orgId: string, business: Business | null, businessKey: string, settings: PortalSettings, now = Date.now()): Promise<PortalData> {
+export async function loadPortal(db: D1, orgId: string, business: Business | null, businessKey: string, settings: PortalSettings, now = Date.now(), exportLimit?: number): Promise<PortalData> {
   const on = settings.sections;
   const rank = on.heatmaps || on.trend;
+  if (exportLimit) {
+    const scans = rank ? await exportScans(db, orgId, businessKey, settings.hiddenKeywords, exportLimit) : [];
+    const client = business ?? scans[0]?.business ?? { id: businessKey, name: "Your business", address: "", lat: 0, lng: 0 };
+    return buildPortal({ business: client, settings, scans, audits: [], reviews: null, citations: null, ai: [], schedules: [], now });
+  }
   const [scans, audits, reviews, citations, ai, schedules] = await Promise.all([
     rank ? rows<Scan>(db, "SELECT data FROM scans WHERE org_id = ?1 AND business_key = ?2 AND status != 'running' ORDER BY created_at DESC LIMIT 600", orgId, businessKey) : [],
     on.audit ? rows<Audit>(db, "SELECT data FROM gbp_audits WHERE org_id = ?1 AND business_key = ?2 ORDER BY created_at DESC LIMIT 2", orgId, businessKey) : [],

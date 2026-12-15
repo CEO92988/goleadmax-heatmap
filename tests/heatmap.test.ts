@@ -4,8 +4,8 @@ import { readFileSync } from "node:fs";
 import { afterEach, test } from "node:test";
 import { saveBranding } from "../lib/server/branding";
 import { scanUpsert } from "../lib/server/d1";
-import { FONT_FILES, heatmapCacheKey, heatmapFonts, heatmapPng, imageBrand, renderHeatmapPng, sharedHeatmap, toBase64, workspaceHeatmap } from "../lib/server/heatmap-png";
-import { HEATMAP_RENDER_VERSION, heatmapLayout, PLAIN_BRAND, pinColors, RANK_SCALE } from "../tools/geogrid/heatmap-image";
+import { FONT_FILES, heatmapCacheKey, heatmapFonts, heatmapPng, heatmapPngResponse, imageBrand, renderHeatmapPng, sharedHeatmap, toBase64, workspaceHeatmap } from "../lib/server/heatmap-png";
+import { HEATMAP_RENDER_VERSION, imageLayout, heatmapLayout, PLAIN_BRAND, pinColors, RANK_SCALE } from "../tools/geogrid/heatmap-image";
 import { activePoints } from "../tools/geogrid/grid";
 import { mockRank, SAMPLE_BUSINESSES } from "../tools/geogrid/providers/mock";
 import { finishScan, mergeResults, newScan } from "../tools/geogrid/scan";
@@ -276,4 +276,57 @@ test("PNG row filters are undone, all five kinds", () => {
       }),
     );
   for (const f of [0, 1, 2, 3, 4]) assert.deepEqual([...unfilter(new Uint8Array([...row1, ...encode(f)]), 2, 2, 3)], px, `filter ${f}`);
+});
+
+test("story and social card render at native resolution with distinct cache keys", async () => {
+  const ORIGIN = "https://app.example.test";
+  serveFonts();
+  const scan = demo(9),
+    fonts = await heatmapFonts(ORIGIN);
+  const brand = { ...PLAIN_BRAND, bookingUrl: "https://example.org/book" };
+  for (const format of ["story", "og"] as const) {
+    const layout = imageLayout(scan, format);
+    assert.equal(layout.rivals.length, 3);
+    assert.ok(layout.rivals.every((r, i) => r.idx !== scan.targetIdx && (!i || r.avgRank >= layout.rivals[i - 1].avgRank)));
+    assert.notEqual(heatmapCacheKey(ORIGIN, "a", scan, brand, layout), heatmapCacheKey(ORIGIN, "a", scan, brand));
+    assert.deepEqual(
+      pngSize(await renderHeatmapPng(scan, brand, fonts, layout)),
+      format === "story" ? { width: 1080, height: 1920 } : { width: 1200, height: 630 },
+    );
+  }
+});
+
+test("token PDF uses the deployment booking URL independently of the footer and rejects revoked links", async (t) => {
+  const { reportAsset } = await import("../lib/server/report-assets");
+  const db = memoryDb();
+  await org(db, "agency", "pro");
+  const scan = stored("shared-pdf", [null, 2, 3, 4, 5, 6, 7, 8, 9]);
+  await scanUpsert(db, "agency", scan).run();
+  await db.prepare("UPDATE scans SET share_token=?1 WHERE id='shared-pdf'").bind(TOKEN).run();
+  await saveBranding(db, "agency", { name: "Agency", footerUrl: "https://example.org/consult", hideBranding: true });
+  const req = new Request("https://example.org/share/" + TOKEN + "/report.pdf");
+  const previous = process.env.BOOKING_URL;
+  t.after(() => { if (previous === undefined) delete process.env.BOOKING_URL; else process.env.BOOKING_URL = previous; });
+  delete process.env.BOOKING_URL;
+  const pdf = await reportAsset(req, TOKEN, "pdf", async () => db);
+  assert.equal(pdf.headers.get("Content-Type"), "application/pdf");
+  assert.match(pdf.headers.get("Content-Disposition")!, /attachment/);
+  const doc = await pdf.text();
+  assert.ok(doc.includes("/URI (https://ceo929.com/booking)") && doc.includes("Invisible at 11%"));
+  assert.ok(!doc.includes("Made with HeatmapSEO"));
+  assert.equal(pdf.headers.get("Cache-Control"), "no-store");
+  serveFonts();
+  const heatmap = await heatmapPngResponse(scan, "agency", PLAIN_BRAND, { origin: new URL(req.url).origin, audience: "public" });
+  assert.equal(heatmap.status, 200);
+  assert.equal(heatmap.headers.get("Cache-Control"), "no-store");
+  for (const format of ["og", "story", "icon"]) {
+    const asset = await reportAsset(req, TOKEN, format, async () => db);
+    assert.equal(asset.status, 200);
+    assert.equal(asset.headers.get("Cache-Control"), "no-store", format);
+  }
+  process.env.BOOKING_URL = "https://example.test/meet";
+  const custom = await reportAsset(req, TOKEN, "pdf", async () => db);
+  assert.ok((await custom.text()).includes("/URI (https://example.test/meet)"));
+  await db.prepare("UPDATE scans SET share_token=NULL WHERE id='shared-pdf'").run();
+  assert.equal((await reportAsset(req, TOKEN, "pdf", async () => db)).status, 404);
 });
