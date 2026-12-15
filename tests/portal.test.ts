@@ -244,3 +244,88 @@ test("the API's client: a new client's portal is on with a link; changes and a n
   await assert.rejects(changePortal(db, "org-a", plumber.id, { sections: { nope: true } }, origin), PortalInputError);
   assert.equal((await portalLinks(db, "org-b", origin)).size, 0, "another workspace sees none");
 });
+
+test("PDF uses only the newest visible scan per keyword and valid byte offsets", async () => {
+  const { portalReport, reportDescription } = await import("../lib/server/shared-report");
+  const { reportPdf, actions } = await import("../lib/server/report-pdf");
+  const { PLAIN_BRAND } = await import("../tools/geogrid/heatmap-image");
+  const data = portalReport(buildPortal(input(DEFAULT_PORTAL, SCANS)));
+  assert.equal(data.scans.length, 2);
+  assert.equal(
+    data.scans.every((s) => Date.parse(s.createdAt) === END),
+    true,
+  );
+  assert.ok(!reportDescription(data).includes("Demo"));
+  const url = "https://example.test/book?calendar=abc";
+  const body = new TextDecoder().decode(reportPdf(data, { ...PLAIN_BRAND, name: "Local Agency", footerUrl: url }));
+  assert.ok(body.startsWith("%PDF-1.4"));
+  assert.ok(body.includes(plumber.name) && body.includes("Local Agency"));
+  assert.ok(body.includes("/URI (" + url + ")"));
+  assert.match(body, /\/Count 5 /);
+  assert.equal(body.match(/\/Type \/Page /g)?.length, 5);
+  const offset = Number(body.match(/startxref\n(\d+)/)?.[1]);
+  const table = body.slice(offset).split("\n");
+  assert.equal(table[0], "xref");
+  const count = Number(table[1].split(" ")[1]);
+  assert.equal(table[count + 2], "trailer");
+  assert.ok(table[count + 3].includes("/Size " + count + " /Root 1 0 R"));
+  for (let i = 1; i < count; i++) assert.ok(body.slice(Number(table[i + 2].slice(0, 10))).startsWith(i + " 0 obj\n"));
+  for (const m of body.matchAll(/\/Length (\d+) >>\nstream\n([\s\S]*?)endstream/g)) assert.equal(+m[1], m[2].length);
+  assert.equal(actions().length, 3);
+  assert.notDeepEqual(actions(scan("1", "a", 0, null)), actions(scan("2", "a", 0, 1)));
+  const hidden = portalReport(buildPortal(input({ ...DEFAULT_PORTAL, hiddenKeywords: ["drain cleaning"] }, SCANS)));
+  assert.ok(!new TextDecoder().decode(reportPdf(hidden, PLAIN_BRAND)).includes("drain cleaning"));
+  const noMaps = portalReport(buildPortal(input({ ...DEFAULT_PORTAL, sections: { ...DEFAULT_PORTAL.sections, heatmaps: false } }, SCANS)));
+  assert.deepEqual(noMaps.scans, []);
+  assert.match(new TextDecoder().decode(reportPdf(noMaps, PLAIN_BRAND)), /\/Count 3 /);
+});
+
+test("share exports honor portal switches, domain ownership and link rotation", async () => {
+  const { sharedReport } = await import("../lib/server/shared-report");
+  const db = memoryDb(),
+    token = "Z".repeat(32);
+  await addClient(db, "org-a", { business: plumber });
+  for (const s of SCANS) await scanUpsert(db, "org-a", s).run();
+  await updatePortal(db, "org-a", plumber.id, { on: true, pdf: false, hiddenKeywords: ["drain cleaning"], sections: { rivals: false } }, () => token);
+  const result = await sharedReport(db, token, null);
+  assert.equal(result?.portal?.pdf, false);
+  const { reportAsset } = await import("../lib/server/report-assets");
+  const request = new Request("https://example.org/share/" + token + "/report.pdf");
+  assert.equal((await reportAsset(request, token, "pdf", async () => db)).status, 404);
+  assert.deepEqual(result?.report?.rivals, [[]]);
+  assert.deepEqual(
+    result?.report?.scans.map((s) => s.keyword),
+    ["plumber near me"],
+  );
+  assert.equal(await sharedReport(db, token, "other.example"), null);
+  await updatePortal(db, "org-a", plumber.id, { on: false }, () => token);
+  assert.equal((await sharedReport(db, token, null))?.report, null);
+  await rotateToken(db, "org-a", plumber.id, "A".repeat(32));
+  assert.equal(await sharedReport(db, token, null), null);
+});
+
+test("a shared prospect leads with the largest gap and excludes foreign scan IDs", async () => {
+  const { sharedReport, reportDescription } = await import("../lib/server/shared-report");
+  const db = memoryDb(),
+    token = "P".repeat(32);
+  const own = [scan("visible", "plumbing", 1, 1), scan("missing", "heater repair", 0, null)];
+  for (const s of own) await scanUpsert(db, "agency", s).run();
+  await scanUpsert(db, "other", scan("foreign", "private", 0, null)).run();
+  const prospect = {
+    business: plumber,
+    createdAt: own[0].createdAt,
+    provider: "dataforseo",
+    keywords: ["plumbing", "heater repair"],
+    scanIds: ["visible", "foreign", "missing"],
+  };
+  await db
+    .prepare("INSERT INTO prospects(id,created_at,business_key,org_id,data,share_token) VALUES ('p1',?1,?2,'agency',?3,?4)")
+    .bind(prospect.createdAt, plumber.id, JSON.stringify(prospect), token)
+    .run();
+  const report = (await sharedReport(db, token, null))!.report!;
+  assert.deepEqual(
+    report.scans.map((s) => s.keyword),
+    ["heater repair", "plumbing"],
+  );
+  assert.match(reportDescription(report), /Invisible at 100%.*heater repair/);
+});
