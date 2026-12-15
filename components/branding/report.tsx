@@ -19,7 +19,7 @@ export function PdfLink({ token }: { token: string }) {
 }
 
 export function Booking() {
-  const url = bookingUrl(useBranding().footerUrl);
+  const url = bookingUrl(useBranding().bookingUrl);
   const { size, path } = qrGraphic(url);
   return (
     <section className="report-panel mt-8 flex flex-wrap items-center justify-between gap-5 break-inside-avoid">

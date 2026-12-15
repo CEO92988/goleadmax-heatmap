@@ -4,5 +4,5 @@ export function shareAsset(token: string, format: "pdf" | "story" | "icon" | "og
 }
 
 export function reportTheme(path: string) {
-  return path.startsWith("/share/") || /^\/tools\/prospects\/(?!new\/?$)[^/]+\/?$/.test(path);
+  return path.startsWith("/share/");
 }

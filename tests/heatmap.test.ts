@@ -283,7 +283,7 @@ test("story and social card render at native resolution with distinct cache keys
   serveFonts();
   const scan = demo(9),
     fonts = await heatmapFonts(ORIGIN);
-  const brand = { ...PLAIN_BRAND, footerUrl: "https://example.org/book" };
+  const brand = { ...PLAIN_BRAND, bookingUrl: "https://example.org/book" };
   for (const format of ["story", "og"] as const) {
     const layout = imageLayout(scan, format);
     assert.equal(layout.rivals.length, 3);
@@ -296,7 +296,7 @@ test("story and social card render at native resolution with distinct cache keys
   }
 });
 
-test("token PDF uses the workspace booking URL and rejects revoked links", async () => {
+test("token PDF uses the deployment booking URL independently of the footer and rejects revoked links", async (t) => {
   const { reportAsset } = await import("../lib/server/report-assets");
   const db = memoryDb();
   await org(db, "agency", "pro");
@@ -305,12 +305,19 @@ test("token PDF uses the workspace booking URL and rejects revoked links", async
   await db.prepare("UPDATE scans SET share_token=?1 WHERE id='shared-pdf'").bind(TOKEN).run();
   await saveBranding(db, "agency", { name: "Agency", footerUrl: "https://example.org/consult", hideBranding: true });
   const req = new Request("https://example.org/share/" + TOKEN + "/report.pdf");
+  const previous = process.env.BOOKING_URL;
+  t.after(() => { if (previous === undefined) delete process.env.BOOKING_URL; else process.env.BOOKING_URL = previous; });
+  delete process.env.BOOKING_URL;
   const pdf = await reportAsset(req, TOKEN, "pdf", async () => db);
   assert.equal(pdf.headers.get("Content-Type"), "application/pdf");
   assert.match(pdf.headers.get("Content-Disposition")!, /attachment/);
   const doc = await pdf.text();
-  assert.ok(doc.includes("/URI (https://example.org/consult)") && doc.includes("Invisible at 11%"));
+  assert.ok(doc.includes("/URI (https://ceo929.com/booking)") && doc.includes("Invisible at 11%"));
   assert.ok(!doc.includes("Made with HeatmapSEO"));
+  assert.equal(pdf.headers.get("Cache-Control"), "public, max-age=300, s-maxage=300");
+  process.env.BOOKING_URL = "https://example.test/meet";
+  const custom = await reportAsset(req, TOKEN, "pdf", async () => db);
+  assert.ok((await custom.text()).includes("/URI (https://example.test/meet)"));
   await db.prepare("UPDATE scans SET share_token=NULL WHERE id='shared-pdf'").run();
   assert.equal((await reportAsset(req, TOKEN, "pdf", async () => db)).status, 404);
 });

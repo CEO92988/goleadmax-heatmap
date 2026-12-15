@@ -1,4 +1,6 @@
+import { envOnly } from "@/tools/geogrid/providers";
 import type { Metadata } from "next";
+import { notFound } from "next/navigation";
 import { headers } from "next/headers";
 import { BrandingProvider } from "@/components/branding/brand";
 import { MadeWithBadge } from "@/components/branding/made-with";
@@ -74,10 +76,11 @@ export async function generateMetadata(props: PageProps<"/share/[token]">): Prom
 export default async function SharePage(props: PageProps<"/share/[token]">) {
   const { token } = await props.params;
   const { result, branding, badge, whiteLabel } = await load(token);
-  if (result?.off) return <PortalOff />;
+  if (!result) notFound();
+  if (result.off) return <PortalOff />;
   return (
     <div className="report-theme">
-      <BrandingProvider value={branding}>
+      <BrandingProvider value={{ ...branding, bookingUrl: envOnly("BOOKING_URL") }}>
         {result?.portal ? (
           <ClientPortal token={token} data={result.portal} credit={!whiteLabel && (badge || !branding.hideBranding)} />
         ) : result?.found.kind === "prospect" ? (

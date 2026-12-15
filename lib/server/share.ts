@@ -29,15 +29,18 @@ export interface Shared {
 }
 
 /** The record a token opens, or null. Tables that don't exist yet are skipped. */
-export async function sharedRecord(db: D1, token: string): Promise<Shared | null> {
+export async function sharedRecord(db: D1, token: string, purpose?: "icon" | "story" | "og" | "pdf"): Promise<Shared | null> {
   for (const { kind, table } of TABLES) {
+    if (purpose === "story" && kind !== "scan") continue;
+    if ((purpose === "pdf" || purpose === "og") && kind !== "scan" && kind !== "prospect") continue;
     try {
-      const row = await db.prepare(`SELECT data, org_id FROM ${table} WHERE share_token = ?1`).bind(token).first<{ data: string; org_id: string | null }>();
+      const row = await db.prepare(`SELECT ${purpose === "icon" ? "'' AS data" : "data"}, org_id FROM ${table} WHERE share_token = ?1`).bind(token).first<{ data: string; org_id: string | null }>();
       if (row?.org_id) return { kind, orgId: row.org_id, data: row.data };
     } catch {
       // Table missing (migration not applied): nothing shared from it.
     }
   }
+  if (purpose === "story") return null;
   try {
     const row = await db.prepare("SELECT business_key, org_id FROM business_shares WHERE share_token = ?1").bind(token).first<{ business_key: string; org_id: string }>();
     if (row) return { kind: "business", orgId: row.org_id, data: row.business_key };

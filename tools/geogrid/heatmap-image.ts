@@ -8,6 +8,7 @@
  * turns them into the element tree satori draws (no JSX, so Node can run the tests). No Next.js or server imports.
  */
 import { createElement, type CSSProperties, type ReactElement, type ReactNode } from "react";
+import { reportLogo } from "../../lib/branding/report-logo";
 import { bookingUrl, qrGraphic } from "../../lib/branding/qr";
 import { insights, leaderboard } from "./insights";
 import { activePoints, fmtNum, ranksOf, scanMetrics } from "./grid";
@@ -15,7 +16,7 @@ import { DEVICE_LABEL, deviceOf, SOURCE_LABEL, sourceOf } from "./scan";
 import type { Scan } from "./types";
 
 /** Bump when the picture changes, so images cached under the old look are drawn again. */
-export const HEATMAP_RENDER_VERSION = 2;
+export const HEATMAP_RENDER_VERSION = 3;
 
 export const IMAGE_WIDTH = 1200;
 const HEAD = 168;
@@ -216,7 +217,7 @@ export interface ImageBrand {
   /** "#rrggbb": a band across the top. */
   color: string | null;
   footer: string | null;
-  footerUrl?: string;
+  bookingUrl?: string;
   hideBranding?: boolean;
   /** "Made with HeatmapSEO" in the footer: on the hosted app, unless the link is white-labelled. */
   credit: boolean;
@@ -224,7 +225,6 @@ export interface ImageBrand {
 
 export const PLAIN_BRAND: ImageBrand = { name: null, logo: null, color: null, footer: null, credit: false };
 
-const DRAWABLE_LOGO = /^data:image\/(?:png|jpeg|svg\+xml);base64,/;
 
 type Style = CSSProperties & Record<string, unknown>;
 const box = (style: Style, ...children: ReactNode[]): ReactElement => createElement("div", { style: { display: "flex", ...style } }, ...children);
@@ -295,10 +295,10 @@ export function heatmapTree(l: HeatmapLayout, b: ImageBrand) {
   const story = l.height === 1920,
     og = l.height === 630;
   const accent = b.color || "#2bff6b";
-  const logo =
-    b.logo && DRAWABLE_LOGO.test(b.logo) ? createElement("img", { src: b.logo, width: 180, height: 54, style: { objectFit: "contain" } }) : null;
+  const src = reportLogo(b.logo);
+  const logo = src ? createElement("img", { src, width: 180, height: 54, style: { objectFit: "contain" } }) : null;
   const name = b.name || (b.hideBranding ? "Local Rank Report" : "GoLeadMax by CEO929 Business Solutions");
-  const url = bookingUrl(b.footerUrl);
+  const url = bookingUrl(b.bookingUrl);
   const qr = qrGraphic(url);
   const side = story ? 984 : 436;
   const x = story ? 48 : 716,

@@ -5,7 +5,8 @@ import { MapPin } from "@phosphor-icons/react";
 import { focusRing } from "@/components/ui/controls";
 import { EMPTY_BRANDING, onColor, type Branding } from "@/lib/branding/types";
 
-const Ctx = createContext<Branding>(EMPTY_BRANDING);
+type ReportBrand = Branding & { bookingUrl?: string };
+const Ctx = createContext<ReportBrand>(EMPTY_BRANDING);
 
 /** The agency's branding for everything inside. */
 export const useBranding = () => useContext(Ctx);
@@ -20,7 +21,7 @@ export function brandStyle(b: Branding): React.CSSProperties | undefined {
  * Hands the branding down and applies its colour. `display: contents` keeps the
  * wrapper out of the layout; the variables still reach every child.
  */
-export function BrandingProvider({ value, children }: { value: Branding; children: React.ReactNode }) {
+export function BrandingProvider({ value, children }: { value: ReportBrand; children: React.ReactNode }) {
   return (
     <Ctx.Provider value={value}>
       <div className="contents" style={brandStyle(value)}>

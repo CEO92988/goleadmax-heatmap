@@ -9,6 +9,7 @@
  * drawn fresh every time, with what is in so far.
  */
 import { getCloudflareContext } from "@opennextjs/cloudflare";
+import { envOnly } from "@/tools/geogrid/providers";
 import { ImageResponse } from "next/og";
 import { EMPTY_BRANDING } from "../branding/types";
 import { HEATMAP_RENDER_VERSION, heatmapLayout, heatmapTree, imageLayout, type ImageFormat, type HeatmapLayout, type ImageBrand } from "../../tools/geogrid/heatmap-image";
@@ -134,7 +135,7 @@ export async function heatmapPngResponse(scan: Scan, orgId: string, brand: Image
     out = await heatmapPng(scan, orgId, brand, opts.origin, opts.format);
   } catch (e) {
     console.error("[heatmap]", e);
-    return new Response("The heatmap image couldn't be drawn. Try again in a moment.", { status: 500, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", ...opts.headers } });
+    return new Response("The heatmap image couldn't be drawn. Try again in a moment.", { status: 500, headers: { "Content-Type": "text/plain; charset=utf-8", ...opts.headers, "Cache-Control": "no-store" } });
   }
   return new Response(out.png, {
     headers: {
@@ -158,7 +159,8 @@ export async function heatmapPngResponse(scan: Scan, orgId: string, brand: Image
 export async function imageBrand(db: D1 | null, orgId: string, plan: Plan, portalHost: string | null = null): Promise<ImageBrand> {
   const branding = portalHost || can(plan, "branding") ? await readBranding(db, orgId) : EMPTY_BRANDING;
   const credit = !portalHost && plansOn() && (rulesFor(plan).badge || !branding.hideBranding);
-  return { name: branding.name, logo: branding.logo, color: branding.color, footer: branding.footerText, ...(branding.footerUrl ? { footerUrl: branding.footerUrl } : {}), ...(branding.hideBranding || portalHost ? {hideBranding:true} : {}), credit };
+  const bookingUrl = envOnly("BOOKING_URL");
+  return { name: branding.name, logo: branding.logo, color: branding.color, footer: branding.footerText, ...(bookingUrl ? { bookingUrl } : {}), ...(branding.hideBranding || portalHost ? {hideBranding:true} : {}), credit };
 }
 
 export interface HeatmapSubject {

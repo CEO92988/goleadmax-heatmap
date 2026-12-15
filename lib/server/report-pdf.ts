@@ -70,8 +70,11 @@ export function actions(scan?: Scan) {
   ];
 }
 
+export const MAX_KEYWORD_PAGES = 12;
+const MAX_COMPETITORS = 3;
+
 export function reportPdf(data: ReportData, brand: ImageBrand, logoHex?: string) {
-  const url = bookingUrl(brand.footerUrl);
+  const url = bookingUrl(brand.bookingUrl);
   const accent = brand.color || "#2bff6b",
     white = "#f5f5f5",
     muted = "#afb0ba",
@@ -138,7 +141,7 @@ export function reportPdf(data: ReportData, brand: ImageBrand, logoHex?: string)
     text(82, 259 - 50 * i, s, 13, white, 462);
   });
   end();
-  data.scans.forEach((scan, index) => {
+  data.scans.slice(0, MAX_KEYWORD_PAGES).forEach((scan, index) => {
     const l = heatmapLayout(scan);
     start("KEYWORD   /   " + l.details.join("   /   "));
     text(44, 680, scan.keyword, 28);
@@ -163,7 +166,7 @@ export function reportPdf(data: ReportData, brand: ImageBrand, logoHex?: string)
     const rivals = data.rivals?.[index] ?? l.rivals.map((r) => ({ name: r.name, avg: r.avgRank }));
     text(44, 208, "Business", 14, muted);
     text(470, 208, "Average rank", 14, muted);
-    [{ name: data.name, avg: l.stats[0].value }, ...rivals].forEach((row, i) => {
+    [{ name: data.name, avg: l.stats[0].value }, ...rivals.slice(0, MAX_COMPETITORS)].forEach((row, i) => {
       text(44, 181 - 25 * i, row.name, 14, i ? white : accent, 400);
       text(500, 181 - 25 * i, typeof row.avg === "number" ? row.avg.toFixed(1) : row.avg, 14, i ? white : accent);
     });

@@ -1,3 +1,4 @@
+import { envOnly } from "@/tools/geogrid/providers";
 import type { Metadata } from "next";
 import { ProspectView } from "@/components/prospects/report-view";
 
@@ -5,5 +6,5 @@ export const metadata: Metadata = { title: "Prospect report · HeatmapSEO" };
 
 export default async function ProspectPage(props: PageProps<"/tools/prospects/[id]">) {
   const { id } = await props.params;
-  return <ProspectView id={id} />;
+  return <ProspectView id={id} bookingUrl={envOnly("BOOKING_URL")} />;
 }

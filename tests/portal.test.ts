@@ -257,7 +257,7 @@ test("PDF uses only the newest visible scan per keyword and valid byte offsets",
   );
   assert.ok(!reportDescription(data).includes("Demo"));
   const url = "https://example.test/book?calendar=abc";
-  const body = new TextDecoder().decode(reportPdf(data, { ...PLAIN_BRAND, name: "Local Agency", footerUrl: url }));
+  const body = new TextDecoder().decode(reportPdf(data, { ...PLAIN_BRAND, name: "Local Agency", bookingUrl: url }));
   assert.ok(body.startsWith("%PDF-1.4"));
   assert.ok(body.includes(plumber.name) && body.includes("Local Agency"));
   assert.ok(body.includes("/URI (" + url + ")"));
@@ -328,4 +328,56 @@ test("a shared prospect leads with the largest gap and excludes foreign scan IDs
     ["heater repair", "plumbing"],
   );
   assert.match(reportDescription(report), /Invisible at 100%.*heater repair/);
+});
+
+test("a failed settings query denies the report and all exports before reading portal content", async () => {
+  const { sharedReport } = await import("../lib/server/shared-report");
+  const { reportAsset } = await import("../lib/server/report-assets");
+  const db = memoryDb();
+  const token = "X".repeat(32);
+  await updatePortal(db, "org-a", plumber.id, { on: true, pdf: false, hiddenKeywords: ["secret"] }, () => token);
+  const failing = { ...db, prepare(sql: string) {
+    if (sql.includes("FROM client_portals")) throw new Error("settings unavailable");
+    return db.prepare(sql);
+  }};
+  await assert.rejects(readPortal(failing, "org-a", plumber.id), /unavailable/);
+  assert.equal(await sharedReport(failing, token, null), null);
+  for (const format of ["pdf", "icon", "og", "story"]) {
+    const res = await reportAsset(new Request("https://example.test/"), token, format, async () => failing);
+    assert.equal(res.status, 404);
+    assert.equal(res.headers.get("Cache-Control"), "no-store");
+  }
+});
+
+test("portal assets load only authorized content and bound keyword pages and competitor rows", async () => {
+  const { reportAsset } = await import("../lib/server/report-assets");
+  const { sharedReport } = await import("../lib/server/shared-report");
+  const { reportPdf } = await import("../lib/server/report-pdf");
+  const { PLAIN_BRAND } = await import("../tools/geogrid/heatmap-image");
+  const db = memoryDb();
+  const token = "P".repeat(32);
+  for (let i = 0; i < 15; i++) await scanUpsert(db, "org-a", scan(String(i), "keyword " + i, 0, 2)).run();
+  await scanUpsert(db, "org-a", scan("old", "keyword 1", 3, 19)).run();
+  await updatePortal(db, "org-a", plumber.id, { on: true, pdf: true, hiddenKeywords: ["keyword 0"] }, () => token);
+  const queries: string[] = [];
+  const tracked = { ...db, prepare(sql: string) { queries.push(sql); return db.prepare(sql); } };
+  const req = new Request("https://example.test/");
+  const icon = await reportAsset(req, token, "icon", async () => tracked);
+  assert.equal(icon.headers.get("Cache-Control"), "public, max-age=300, s-maxage=300");
+  assert.ok(!queries.some(sql => /SELECT data|business_key = .*FROM scans|FROM clients|FROM schedules/i.test(sql)));
+  const og = await sharedReport(db, token, null, "og");
+  assert.deepEqual(og?.report?.scans.map(s => s.keyword), ["keyword 1"]);
+  assert.equal(Date.parse(og!.report!.scans[0].createdAt), END);
+  queries.length = 0;
+  const pdf = await reportAsset(req, token, "pdf", async () => tracked);
+  const text = await pdf.text();
+  assert.match(text, /\/Count 15 /);
+  assert.ok(!text.includes("keyword 0"));
+  assert.ok(!queries.some(sql => /FROM schedules|FROM ai_runs|FROM review_runs/.test(sql)));
+  const data = (await sharedReport(db, token, null))!.report!;
+  assert.equal(data.scans.length, 14);
+  data.rivals = [Array.from({length: 20}, (_, i) => ({name: "Rival " + i, avg: 2}))];
+  const direct = new TextDecoder().decode(reportPdf(data, PLAIN_BRAND));
+  assert.match(direct, /\/Count 15 /);
+  assert.ok(direct.includes("Rival 2") && !direct.includes("Rival 3"));
 });

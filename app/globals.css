@@ -125,7 +125,8 @@
   --rank-s8: #12163a; --rank-s8-fg: #7f8cc9;
 }
 
-[data-theme="dark"] {
+[data-theme="dark"],
+[data-report-theme="dark"] {
   color-scheme: dark;
 
   --bg: #0c0d0e;
@@ -577,7 +578,8 @@ button.gg-pin:focus-visible { outline: 2px solid var(--fg); outline-offset: 3px;
   background: var(--bg);
   min-height: 100dvh;
 }
-[data-theme="dark"] .report-theme {
+[data-theme="dark"] .report-theme,
+.report-theme[data-report-theme="dark"] {
   --bg: #0a0a0c;
   --surface: #111116;
   --surface-2: #18181f;

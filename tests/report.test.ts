@@ -10,8 +10,8 @@ import { parseBusinessInput } from "../tools/geogrid/parse";
 import { mockProvider } from "../tools/geogrid/providers/mock-provider";
 
 test("report default theme is separate from the dashboard", () => {
-  for (const path of ["/share/abc", "/tools/prospects/id"]) assert.ok(reportTheme(path));
-  for (const path of ["/", "/tools/prospects", "/tools/prospects/new"]) assert.ok(!reportTheme(path));
+  for (const path of ["/share/abc"]) assert.ok(reportTheme(path));
+  for (const path of ["/", "/tools/prospects", "/tools/prospects/new", "/tools/prospects/id", "/tools/prospects/id/"]) assert.ok(!reportTheme(path));
 });
 
 test("public asset links retain token checks and noindex", async () => {
@@ -24,7 +24,7 @@ test("public asset links retain token checks and noindex", async () => {
     assert.match(res.headers.get("X-Robots-Tag")!, /noindex/);
   }
   const logo = "data:image/png;base64,AAAA";
-  assert.ok(iconSvg(logo, null).includes(logo));
+  assert.ok(!iconSvg(logo, null).includes(logo));
   assert.match(iconSvg(null, null), /#2bff6b/);
   assert.match(reportDescription({ name: "Acme", date: "", demo: true, scans: [] }), /Demo data.*No map results/);
 });
@@ -86,4 +86,82 @@ test("short profile links use only one Google request and never follow arbitrary
     await mapsQuery("https://share.google/abc", async () => Response.redirect("https://www.google.com/search?q=Acme+Plumbing")),
     "Acme Plumbing",
   );
+});
+
+test("invalid formats and ambiguous queries never open D1", async () => {
+  for (const [format, query] of [["xml", ""], ["pdf", "format="], ["pdf", "format=icon"], ["og", "format=og&format=og"], ["icon", "junk=1"]]) {
+    const response = await reportAsset(new Request("https://example.test/?" + query), "A".repeat(32), format, async () => assert.fail("opened DB"));
+    assert.equal(response.status, 404);
+    assert.equal(response.headers.get("Cache-Control"), "no-store");
+  }
+});
+
+test("map fallback ignores recoverable errors, times out without tiles and clears on late load", async () => {
+  const { mapLoad } = await import("../components/geogrid/map-load");
+  const changes: string[] = [];
+  const attempt = () => mapLoad(() => changes.push("ready"), () => changes.push("failed"));
+  const map = attempt();
+  map.styleLoaded();
+  map.styleError();
+  map.source();
+  map.source({ state: "errored" });
+  assert.deepEqual(changes, []);
+  map.timeout();
+  map.load();
+  map.timeout();
+  assert.deepEqual(changes, ["failed", "ready"]);
+  const retry = attempt();
+  retry.styleLoaded();
+  retry.source({ state: "loaded" });
+  retry.source({ state: "errored" });
+  retry.timeout();
+  assert.deepEqual(changes, ["failed", "ready", "ready"]);
+  retry.fatal();
+  retry.load();
+  attempt().styleError();
+  assert.deepEqual(changes, ["failed", "ready", "ready", "failed", "ready", "failed"]);
+});
+
+test("PNG and JPEG headers limit each axis before rendering", async () => {
+  const { reportLogo } = await import("../lib/branding/report-logo");
+  for (const type of ["png", "jpeg"]) {
+    for (const [w, h] of [[1024, 1024], [0, 100], [16, 0], [1025, 1], [1, 65535]]) {
+      const png = Buffer.from("89504e470d0a1a0a0000000d494844520000000000000000", "hex");
+      png.writeUInt32BE(w, 16);
+      png.writeUInt32BE(h, 20);
+      const jpeg = Buffer.from("ffd8ffe000040000ffc2000b080000000001011100", "hex");
+      jpeg.writeUInt16BE(w, 15);
+      jpeg.writeUInt16BE(h, 13);
+      const src = "data:image/" + type + ";base64," + (type === "png" ? png : jpeg).toString("base64");
+      assert.equal(reportLogo(src), w === 1024 ? src : null);
+      assert.equal(iconSvg(src, null).includes(src), w === 1024);
+    }
+    assert.equal(reportLogo("data:image/" + type + ";base64,/9j/"), null);
+  }
+});
+
+test("SVG logos allow local fragments and reject oversized files, scripts and external resources", async () => {
+  const { reportLogo } = await import("../lib/branding/report-logo");
+  const svg = (body: string) => "data:image/svg+xml;base64," + btoa("<svg>" + body + "</svg>");
+  const safe = svg('<use href="#mark" fill="url(#paint)"/>');
+  assert.equal(reportLogo(safe), safe);
+  for (const body of [
+    " ".repeat(30 * 1024), '<use href="https://example.org"/>', "<use xlink:href = 'other.svg#id'/>",
+    "<IMAGE/>", "<foreignObject/>", "<script/>", "<style>@import 'outside'</style>",
+    '<path fill="url(http://example.org)"/>', "<style>path{fill:url( 'https://example.org' )}</style>",
+  ]) assert.equal(reportLogo(svg(body)), null, body.slice(0, 50));
+});
+
+test("Retry map replaces a stalled style request", async (t) => {
+  const { loadBaseStyle } = await import("../components/geogrid/basemap");
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    if (++calls === 1) return new Promise<Response>(() => {});
+    return Response.json({ version: 8, layers: [], sources: {} });
+  });
+  const stalled = loadBaseStyle();
+  assert.equal(loadBaseStyle(), stalled);
+  const style = await loadBaseStyle(true);
+  assert.equal(style.version, 8);
+  assert.equal(calls, 2);
 });

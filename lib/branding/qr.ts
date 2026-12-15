@@ -121,4 +121,4 @@ export function qrGraphic(url: string) {
   return { size, path };
 }
 
-export const bookingUrl = (url?: string | null) => url || "https://ceo929.com/booking";
+export const bookingUrl = (configuredUrl?: string | null) => configuredUrl?.trim() || "https://ceo929.com/booking";

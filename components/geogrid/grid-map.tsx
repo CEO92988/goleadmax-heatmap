@@ -8,6 +8,7 @@ import { distanceKm, gridBounds, gridRadius, offset, toKm } from "@/tools/geogri
 import { staticDots } from "@/tools/geogrid/static-grid";
 import type { Palette, PinDatum } from "@/tools/geogrid/scale";
 import type { GridPoint, GridSpec, LatLng } from "@/tools/geogrid/types";
+import { mapLoad } from "./map-load";
 import { firstLabelLayer, loadBaseStyle, readMapPalette, tintMap, tintStyle } from "./basemap";
 
 export interface GridMapHandle {
@@ -117,6 +118,7 @@ export function GridMap({ grid, points, pins, glow = true, palette = "classic", 
   const centerMarker = useRef<Marker | null>(null);
   const bizMarker = useRef<Marker | null>(null);
   const [ready, setReady] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);
   const resolvedTheme = useAppliedTheme();
   const shownPopKey = useRef(popKey);
@@ -127,7 +129,7 @@ export function GridMap({ grid, points, pins, glow = true, palette = "classic", 
     live.current = { onPinClick, onCenterDrag, grid, padding, zoomOut };
   });
 
-  /* ── Create the map once ── */
+  /* ── Create the map on mount or explicit retry ── */
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -145,9 +147,14 @@ export function GridMap({ grid, points, pins, glow = true, palette = "classic", 
     };
     frameRef.current = frame;
 
-    const fail = () => { if (!dead) setFailed(true); };
-    const timeout = window.setTimeout(fail, 12000);
-    loadBaseStyle()
+    const loading = mapLoad(() => {
+      if (dead) return;
+      window.clearTimeout(timeout);
+      setFailed(false);
+      setReady(true);
+    }, () => { if (!dead) setFailed(true); });
+    const timeout = window.setTimeout(loading.timeout, 12000);
+    loadBaseStyle(attempt > 0)
       .then((style) => {
         if (dead) return;
         map = new MlMap({
@@ -168,13 +175,19 @@ export function GridMap({ grid, points, pins, glow = true, palette = "classic", 
         map.touchZoomRotate.disableRotation();
         map.keyboard.disableRotation();
         mapRef.current = map;
-        map.once("load", () => {
-          if (dead || !map) return;
-          window.clearTimeout(timeout);
-          setReady(true);
+        // Style validation errors occur before style.load. Tile and glyph
+        // errors after it are recoverable and must not replace the map.
+        map.on("error", (event) => {
+          if (!("tile" in event) && !("sourceId" in event)) loading.styleError();
         });
-        map.on("error", fail);
-        map.on("webglcontextlost", fail);
+        map.once("style.load", loading.styleLoaded);
+        map.once("load", loading.load);
+        map.on("sourcedata", (event) => loading.source(event.tile));
+        map.on("webglcontextlost", loading.fatal);
+        map.on("webglcontextrestored", () => {
+          if (map?.loaded()) loading.load();
+          else map?.once("idle", loading.load);
+        });
         // Until someone pans or zooms by hand, keep the grid framed when the layout changes size.
         let touched = false;
         map.on("movestart", (e) => {
@@ -184,7 +197,7 @@ export function GridMap({ grid, points, pins, glow = true, palette = "classic", 
           if (!touched && map) frame(map, 0);
         });
       })
-      .catch(() => !dead && setFailed(true));
+      .catch(loading.fatal);
 
     const onClick = (e: MouseEvent) => {
       const btn = (e.target as HTMLElement).closest<HTMLElement>("[data-i]");
@@ -211,7 +224,7 @@ export function GridMap({ grid, points, pins, glow = true, palette = "classic", 
       mapRef.current = null;
       map?.remove();
     };
-  }, []);
+  }, [attempt]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -499,6 +512,11 @@ export function GridMap({ grid, points, pins, glow = true, palette = "classic", 
               <text x={d.x} y={d.y+.11} textAnchor="middle" fontSize=".33" fontWeight="bold" fill={d.ink}>{d.label}</text>
             </g>)}
           </svg>
+          <button type="button" className="rounded-lg border border-border bg-surface px-3 py-1 text-small" onClick={() => {
+            setReady(false);
+            setFailed(false);
+            setAttempt((n) => n + 1);
+          }}>Retry map</button>
           <p className="text-caption text-fg-muted">Rank grid · North at top</p>
         </div>
       )}

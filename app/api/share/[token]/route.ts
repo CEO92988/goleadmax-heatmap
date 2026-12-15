@@ -46,8 +46,8 @@ export async function GET(req: Request, ctx: RouteContext<"/api/share/[token]">)
       return json({ scan: strip(JSON.parse(found.data) as Scan, "shared"), badge }, 200, robots);
     case "business": {
       // The client's portal switches: off, Heatmaps off or a hidden keyword leave the scans out.
-      const portal = await readPortal(db, found.orgId, found.data);
-      if (!portal.on || !portal.sections.heatmaps) return notFound();
+      const portal = await readPortal(db, found.orgId, found.data).catch(() => null);
+      if (!portal?.on || !portal.sections.heatmaps) return notFound();
       const scans = (await businessScans(db, found.orgId, found.data)).filter((s) => !portal.hiddenKeywords.includes(s.keyword));
       if (!scans.length) return notFound();
       return json({ scans: scans.map((s, i) => strip(s, `shared-${i}`)), badge }, 200, robots);

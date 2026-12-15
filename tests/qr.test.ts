@@ -19,6 +19,8 @@ test("byte QR matches independent Python qrcode level L mask 0 matrices includin
 
 test("booking QR has four quiet modules and decodes to the configured URL", () => {
   assert.equal(bookingUrl(null), "https://ceo929.com/booking");
+  assert.equal(bookingUrl("  "), "https://ceo929.com/booking");
+  assert.equal(bookingUrl(" https://example.org/meet "), "https://example.org/meet");
   const url = bookingUrl("https://example.org/meet");
   const rows = qrMatrix(url),
     n = rows.length;
