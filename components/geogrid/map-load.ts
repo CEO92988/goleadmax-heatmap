@@ -1,31 +1,48 @@
-/** Source metadata and failed tiles don't prove the basemap is usable. */
+/** MapLibre can finish loading even when every tile failed. */
 export function mapLoad(onReady: () => void, onFailure: () => void) {
   let tileLoaded = false;
-  let loaded = false;
+  let settled = false;
+  let ready = false;
   let styleReady = false;
   let fatal = false;
+
+  function checkReady() {
+    if (!fatal && !ready && settled && tileLoaded) {
+      ready = true;
+      onReady();
+    }
+  }
+
   return {
     styleLoaded() {
       styleReady = true;
     },
     styleError() {
-      if (!styleReady && !tileLoaded && !loaded) onFailure();
+      if (!styleReady && !tileLoaded && !fatal) onFailure();
     },
     source(tile?: { state?: string }) {
-      if (tile?.state === "loaded") tileLoaded = true;
+      if (fatal || tile?.state !== "loaded") return;
+      tileLoaded = true;
+      checkReady();
     },
     timeout() {
-      if (loaded || fatal) return;
-      if (tileLoaded) onReady();
+      if (fatal || ready) return;
+      settled = true;
+      if (tileLoaded) checkReady();
       else onFailure();
     },
     load() {
-      loaded = true;
-      onReady();
+      if (fatal) return;
+      settled = true;
+      checkReady();
     },
     fatal() {
       fatal = true;
+      ready = settled = tileLoaded = false;
       onFailure();
+    },
+    restored() {
+      fatal = false;
     },
   };
 }

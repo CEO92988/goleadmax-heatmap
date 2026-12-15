@@ -6,10 +6,10 @@ import { heatmapPngResponse, imageBrand, heatmapFonts } from "./heatmap-png";
 import { orgPlan } from "./tenant";
 import { reportPdf } from "./report-pdf";
 import { sharedReport, reportDescription } from "./shared-report";
-import { reportLogo } from "../branding/report-logo";
+import { rasterReportLogo, reportLogo } from "../branding/report-logo";
 import { decodePng } from "./png";
 
-const headers = { "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer" };
+const headers = { "Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer" };
 export function iconSvg(logo: string | null, color: string | null) {
   const mark =
     reportLogo(logo)
@@ -19,7 +19,7 @@ export function iconSvg(logo: string | null, color: string | null) {
 }
 
 async function coverLogo(src: string | null) {
-  if (!reportLogo(src)) return;
+  if (!rasterReportLogo(src)) return;
   try {
     const image = new ImageResponse(
       createElement(
@@ -42,7 +42,7 @@ async function coverLogo(src: string | null) {
 }
 
 export async function reportAsset(req: Request, token: string, format: string, database: () => Promise<D1 | null> = getDb) {
-  const gone = () => new Response("Report unavailable", { status: 404, headers: { ...headers, "Cache-Control": "no-store" } });
+  const gone = () => new Response("Report unavailable", { status: 404, headers });
   const query = new URL(req.url).searchParams;
   if (format !== "icon" && format !== "story" && format !== "pdf" && format !== "og") return gone();
   if (query.size && (query.size !== 1 || query.get("format") !== format)) return gone();
@@ -52,16 +52,15 @@ export async function reportAsset(req: Request, token: string, format: string, d
   const result = await sharedReport(db, token, host, format);
   if (!result || result.off) return gone();
   const { report, found } = result;
-  const success = { ...headers, "Cache-Control": "public, max-age=300, s-maxage=300" };
   const brand = await imageBrand(db, found.orgId, await orgPlan(db, found.orgId).catch(() => "free" as const), host);
   if (format === "icon")
     return new Response(iconSvg(brand.logo, brand.color), {
-      headers: { ...success, "Content-Type": "image/svg+xml", "Content-Security-Policy": "default-src 'none'; img-src data:; sandbox" },
+      headers: { ...headers, "Content-Type": "image/svg+xml", "Content-Security-Policy": "default-src 'none'; img-src data:; sandbox" },
     });
   if (!report) return gone();
   if (format === "pdf") {
     return new Response(reportPdf(report, brand, await coverLogo(brand.logo)), {
-      headers: { ...success, "Content-Type": "application/pdf", "Content-Disposition": 'attachment; filename="local-rank-report.pdf"' },
+      headers: { ...headers, "Content-Type": "application/pdf", "Content-Disposition": 'attachment; filename="local-rank-report.pdf"' },
     });
   }
   const origin = new URL(req.url).origin;
@@ -91,9 +90,9 @@ export async function reportAsset(req: Request, token: string, format: string, d
         createElement("div", { style: { marginTop: 70 } }, report.name),
         createElement("div", { style: { fontSize: 32, marginTop: 40 } }, reportDescription(report)),
       ),
-      { width: 1200, height: 630, headers: success, ...(fonts.length ? { fonts } : {}) },
+      { width: 1200, height: 630, headers, ...(fonts.length ? { fonts } : {}) },
     );
   }
   if (!scan) return gone();
-  return heatmapPngResponse(scan, found.orgId, brand, { format, origin, audience: "public", headers: success });
+  return heatmapPngResponse(scan, found.orgId, brand, { format, origin, audience: "public", headers });
 }

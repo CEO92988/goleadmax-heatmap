@@ -125,10 +125,7 @@ export async function heatmapPng(scan: Scan, orgId: string, brand: ImageBrand, o
 /** File name for a download: business, keyword and date. */
 export const heatmapFileName = (scan: Scan) => `${`${scan.business.name}-${scan.keyword}-${scan.createdAt.slice(0, 10)}`.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "heatmap"}.png`;
 
-/**
- * The PNG as a response. `audience` sets how long a browser may keep a finished scan's image: "public" for a
- * share link, "private" for a signed-in request. A running scan's image is never kept.
- */
+/** A share link must be checked on every request, even for a finished scan. */
 export async function heatmapPngResponse(scan: Scan, orgId: string, brand: ImageBrand, opts: { format?: ImageFormat; origin: string; audience: "public" | "private"; download?: boolean; headers?: Record<string, string> }): Promise<Response> {
   let out: Awaited<ReturnType<typeof heatmapPng>>;
   try {
@@ -141,7 +138,7 @@ export async function heatmapPngResponse(scan: Scan, orgId: string, brand: Image
     headers: {
       "Content-Type": "image/png",
       "Content-Length": String(out.png.byteLength),
-      "Cache-Control": out.final ? `${opts.audience}, max-age=600` : "no-store",
+      "Cache-Control": out.final && opts.audience === "private" ? "private, max-age=600" : "no-store",
       "Content-Disposition": `${opts.download ? "attachment" : "inline"}; filename="${heatmapFileName(scan)}"`,
       "X-Heatmap-Cache": out.cached ? "hit" : "miss",
       ...opts.headers,

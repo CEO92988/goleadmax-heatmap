@@ -182,9 +182,12 @@ export function GridMap({ grid, points, pins, glow = true, palette = "classic", 
         });
         map.once("style.load", loading.styleLoaded);
         map.once("load", loading.load);
-        map.on("sourcedata", (event) => loading.source(event.tile));
+        map.on("sourcedata", (event) => {
+          if (Object.hasOwn(style.sources, event.sourceId)) loading.source(event.tile);
+        });
         map.on("webglcontextlost", loading.fatal);
         map.on("webglcontextrestored", () => {
+          loading.restored();
           if (map?.loaded()) loading.load();
           else map?.once("idle", loading.load);
         });

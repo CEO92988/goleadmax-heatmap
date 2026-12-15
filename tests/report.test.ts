@@ -96,7 +96,7 @@ test("invalid formats and ambiguous queries never open D1", async () => {
   }
 });
 
-test("map fallback ignores recoverable errors, times out without tiles and clears on late load", async () => {
+test("map fallback ignores recoverable errors, times out without tiles and clears on a late tile", async () => {
   const { mapLoad } = await import("../components/geogrid/map-load");
   const changes: string[] = [];
   const attempt = () => mapLoad(() => changes.push("ready"), () => changes.push("failed"));
@@ -106,8 +106,12 @@ test("map fallback ignores recoverable errors, times out without tiles and clear
   map.source();
   map.source({ state: "errored" });
   assert.deepEqual(changes, []);
+  map.load();
+  assert.deepEqual(changes, [], "all tiles failed despite load");
   map.timeout();
   map.load();
+  assert.deepEqual(changes, ["failed"]);
+  map.source({ state: "loaded" });
   map.timeout();
   assert.deepEqual(changes, ["failed", "ready"]);
   const retry = attempt();
@@ -117,7 +121,11 @@ test("map fallback ignores recoverable errors, times out without tiles and clear
   retry.timeout();
   assert.deepEqual(changes, ["failed", "ready", "ready"]);
   retry.fatal();
+  retry.restored();
+  retry.source({ state: "errored" });
   retry.load();
+  assert.deepEqual(changes, ["failed", "ready", "ready", "failed"]);
+  retry.source({ state: "loaded" });
   attempt().styleError();
   assert.deepEqual(changes, ["failed", "ready", "ready", "failed", "ready", "failed"]);
 });
@@ -164,4 +172,37 @@ test("Retry map replaces a stalled style request", async (t) => {
   const style = await loadBaseStyle(true);
   assert.equal(style.version, 8);
   assert.equal(calls, 2);
+});
+
+test("WebP icons validate VP8, VP8L and VP8X dimensions while raster exports use the wordmark", async () => {
+  const { reportLogo, rasterReportLogo } = await import("../lib/branding/report-logo");
+  for (const chunk of ["VP8 ", "VP8L", "VP8X"]) {
+    for (const [w, h] of [[1, 1], [1024, 1024], [1025, 2], [2, 1025]]) {
+      const bytes = Buffer.alloc(chunk === "VP8L" ? 26 : 30);
+      bytes.write("RIFF");
+      bytes.writeUInt32LE(bytes.length - 8, 4);
+      bytes.write("WEBP" + chunk, 8);
+      bytes.writeUInt32LE(chunk === "VP8L" ? 5 : 10, 16);
+      if (chunk === "VP8 ") {
+        bytes.write("9d012a", 23, "hex");
+        bytes.writeUInt16LE(w, 26);
+        bytes.writeUInt16LE(h, 28);
+      } else if (chunk === "VP8L") {
+        bytes[20] = 0x2f;
+        bytes.writeUInt32LE((w - 1) | ((h - 1) << 14), 21);
+      } else {
+        bytes.writeUIntLE(w - 1, 24, 3);
+        bytes.writeUIntLE(h - 1, 27, 3);
+      }
+      const url = (data: Buffer) => "data:image/webp;base64," + data.toString("base64");
+      const src = url(bytes);
+      const valid = w <= 1024 && h <= 1024;
+      assert.equal(reportLogo(src), valid ? src : null);
+      assert.equal(iconSvg(src, null).includes(src), valid);
+      assert.equal(rasterReportLogo(src), null);
+      assert.equal(reportLogo(url(bytes.subarray(0, 24))), null);
+      bytes[8] = 0;
+      assert.equal(reportLogo(url(bytes)), null);
+    }
+  }
 });

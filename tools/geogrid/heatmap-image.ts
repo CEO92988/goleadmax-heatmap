@@ -8,7 +8,7 @@
  * turns them into the element tree satori draws (no JSX, so Node can run the tests). No Next.js or server imports.
  */
 import { createElement, type CSSProperties, type ReactElement, type ReactNode } from "react";
-import { reportLogo } from "../../lib/branding/report-logo";
+import { rasterReportLogo } from "../../lib/branding/report-logo";
 import { bookingUrl, qrGraphic } from "../../lib/branding/qr";
 import { insights, leaderboard } from "./insights";
 import { activePoints, fmtNum, ranksOf, scanMetrics } from "./grid";
@@ -295,7 +295,7 @@ export function heatmapTree(l: HeatmapLayout, b: ImageBrand) {
   const story = l.height === 1920,
     og = l.height === 630;
   const accent = b.color || "#2bff6b";
-  const src = reportLogo(b.logo);
+  const src = rasterReportLogo(b.logo);
   const logo = src ? createElement("img", { src, width: 180, height: 54, style: { objectFit: "contain" } }) : null;
   const name = b.name || (b.hideBranding ? "Local Rank Report" : "GoLeadMax by CEO929 Business Solutions");
   const url = bookingUrl(b.bookingUrl);

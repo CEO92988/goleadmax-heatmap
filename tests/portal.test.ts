@@ -363,7 +363,7 @@ test("portal assets load only authorized content and bound keyword pages and com
   const tracked = { ...db, prepare(sql: string) { queries.push(sql); return db.prepare(sql); } };
   const req = new Request("https://example.test/");
   const icon = await reportAsset(req, token, "icon", async () => tracked);
-  assert.equal(icon.headers.get("Cache-Control"), "public, max-age=300, s-maxage=300");
+  assert.equal(icon.headers.get("Cache-Control"), "no-store");
   assert.ok(!queries.some(sql => /SELECT data|business_key = .*FROM scans|FROM clients|FROM schedules/i.test(sql)));
   const og = await sharedReport(db, token, null, "og");
   assert.deepEqual(og?.report?.scans.map(s => s.keyword), ["keyword 1"]);
@@ -380,4 +380,43 @@ test("portal assets load only authorized content and bound keyword pages and com
   const direct = new TextDecoder().decode(reportPdf(data, PLAIN_BRAND));
   assert.match(direct, /\/Count 15 /);
   assert.ok(direct.includes("Rival 2") && !direct.includes("Rival 3"));
+});
+
+test("malformed hidden keywords deny the public portal and its exports", async () => {
+  const { sharedReport } = await import("../lib/server/shared-report");
+  const { reportAsset } = await import("../lib/server/report-assets");
+  const db = memoryDb();
+  const token = "M".repeat(32);
+  await scanUpsert(db, "org-a", scan("hidden", "secret", 0, 1)).run();
+  await scanUpsert(db, "org-a", scan("public", "pipes", 0, 2)).run();
+  await updatePortal(db, "org-a", plumber.id, { on: true, hiddenKeywords: ["secret"] }, () => token);
+  for (const value of ["[", "null", "{}", '["secret",42]']) {
+    await db.prepare("UPDATE client_portals SET hidden_keywords = ?1").bind(value).run();
+    await assert.rejects(readPortal(db, "org-a", plumber.id));
+    assert.equal(await sharedReport(db, token, null), null);
+    for (const format of ["pdf", "icon", "og", "story"]) {
+      const response = await reportAsset(new Request("https://example.test/"), token, format, async () => db);
+      assert.equal(response.status, 404);
+    }
+  }
+});
+
+test("PDF and OG select the newest answered scan before limiting keywords", async () => {
+  const { sharedReport } = await import("../lib/server/shared-report");
+  const db = memoryDb();
+  const token = "U".repeat(32);
+  const failed = scan("failed", "drains", 0, null);
+  failed.points = failed.points.map(p => ({ ...p, error: "timeout" }));
+  const partial = scan("partial", "drains", 1, null);
+  partial.points = [partial.points[0], ...failed.points.slice(1)];
+  for (const s of [failed, { ...failed, id: "only-failed", keyword: "air" }, partial,
+    scan("old", "drains", 2, 1), scan("other", "pipes", 1, 2)]) {
+    await scanUpsert(db, "org-a", s).run();
+  }
+  await updatePortal(db, "org-a", plumber.id, { on: true, pdf: true }, () => token);
+  for (const purpose of ["pdf", "og"] as const) {
+    const result = await sharedReport(db, token, null, purpose);
+    assert.deepEqual(result?.report?.scans.map(s => s.keyword), purpose === "og" ? ["drains"] : ["drains", "pipes"]);
+    assert.equal(result?.report?.scans[0].createdAt, partial.createdAt);
+  }
 });

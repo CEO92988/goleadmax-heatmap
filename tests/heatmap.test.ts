@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, test } from "node:test";
 import { saveBranding } from "../lib/server/branding";
 import { scanUpsert } from "../lib/server/d1";
-import { FONT_FILES, heatmapCacheKey, heatmapFonts, heatmapPng, imageBrand, renderHeatmapPng, sharedHeatmap, toBase64, workspaceHeatmap } from "../lib/server/heatmap-png";
+import { FONT_FILES, heatmapCacheKey, heatmapFonts, heatmapPng, heatmapPngResponse, imageBrand, renderHeatmapPng, sharedHeatmap, toBase64, workspaceHeatmap } from "../lib/server/heatmap-png";
 import { HEATMAP_RENDER_VERSION, imageLayout, heatmapLayout, PLAIN_BRAND, pinColors, RANK_SCALE } from "../tools/geogrid/heatmap-image";
 import { activePoints } from "../tools/geogrid/grid";
 import { mockRank, SAMPLE_BUSINESSES } from "../tools/geogrid/providers/mock";
@@ -314,7 +314,16 @@ test("token PDF uses the deployment booking URL independently of the footer and 
   const doc = await pdf.text();
   assert.ok(doc.includes("/URI (https://ceo929.com/booking)") && doc.includes("Invisible at 11%"));
   assert.ok(!doc.includes("Made with HeatmapSEO"));
-  assert.equal(pdf.headers.get("Cache-Control"), "public, max-age=300, s-maxage=300");
+  assert.equal(pdf.headers.get("Cache-Control"), "no-store");
+  serveFonts();
+  const heatmap = await heatmapPngResponse(scan, "agency", PLAIN_BRAND, { origin: new URL(req.url).origin, audience: "public" });
+  assert.equal(heatmap.status, 200);
+  assert.equal(heatmap.headers.get("Cache-Control"), "no-store");
+  for (const format of ["og", "story", "icon"]) {
+    const asset = await reportAsset(req, TOKEN, format, async () => db);
+    assert.equal(asset.status, 200);
+    assert.equal(asset.headers.get("Cache-Control"), "no-store", format);
+  }
   process.env.BOOKING_URL = "https://example.test/meet";
   const custom = await reportAsset(req, TOKEN, "pdf", async () => db);
   assert.ok((await custom.text()).includes("/URI (https://example.test/meet)"));

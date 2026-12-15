@@ -28,11 +28,9 @@ interface Row {
 }
 
 function toSettings(r: Row): PortalSettings {
-  let hidden: string[] = [];
-  try {
-    const list = JSON.parse(r.hidden_keywords) as unknown;
-    if (Array.isArray(list)) hidden = list.filter((k): k is string => typeof k === "string");
-  } catch {}
+  const hidden: unknown = JSON.parse(r.hidden_keywords);
+  if (!Array.isArray(hidden) || !hidden.every((k) => typeof k === "string"))
+    throw new Error("Invalid portal hidden_keywords");
   return {
     on: !!r.enabled,
     sections: { heatmaps: !!r.show_heatmaps, trend: !!r.show_trend, audit: !!r.show_audit, reviews: !!r.show_reviews, citations: !!r.show_citations, ai: !!r.show_ai, rivals: !!r.show_rivals },
@@ -124,12 +122,15 @@ const rows = async <T>(db: D1, sql: string, ...args: unknown[]): Promise<T[]> =>
 async function exportScans(db: D1, orgId: string, key: string, hidden: string[], limit: number) {
   const { results } = await db.prepare(`
     WITH recent AS (
-      SELECT id, keyword, created_at, CASE json_extract(summary, '$.source') WHEN 'pack' THEN 'pack' ELSE 'maps' END AS source
+      SELECT id, keyword, created_at, json_extract(summary, '$.r') AS ranks,
+        CASE json_extract(summary, '$.source') WHEN 'pack' THEN 'pack' ELSE 'maps' END AS source
       FROM scans WHERE org_id = ?1 AND business_key = ?2 AND status != 'running'
       ORDER BY created_at DESC LIMIT 600
     ), visible AS (
       SELECT id, keyword, row_number() OVER (PARTITION BY keyword ORDER BY created_at DESC) AS position
       FROM recent WHERE source = (SELECT source FROM recent ORDER BY created_at DESC LIMIT 1)
+        -- toSummary encodes failures as -1. A null rank is an answered point.
+        AND EXISTS (SELECT 1 FROM json_each(recent.ranks) WHERE value IS NOT -1)
         AND keyword NOT IN (SELECT value FROM json_each(?3))
     )
     SELECT data FROM scans WHERE org_id = ?1 AND id IN (
