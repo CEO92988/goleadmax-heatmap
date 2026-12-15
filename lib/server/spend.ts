@@ -26,6 +26,7 @@ import { CAP_ROW, CEILING_ROW, parseCap } from "./settings";
 
 /** Ledger id for business searches, which belong to no scan. */
 export const LOOKUP_TOOL = "lookup";
+export const MAX_LOOKUP_USD = 0.0054;
 
 /**
  * What one business lookup costs on DataForSEO: a Maps search ($0.002), or a
@@ -35,7 +36,7 @@ export const LOOKUP_TOOL = "lookup";
 export function lookupUsd(query: string) {
   const input = parseBusinessInput(query);
   if (input.kind === "coords") return 0;
-  return input.placeId || input.cid ? 0.0054 : 0.002;
+  return input.placeId || input.cid ? MAX_LOOKUP_USD : 0.002;
 }
 
 /** UTC epoch seconds of the first moment of `now`'s month. */
@@ -83,25 +84,58 @@ export const INCLUDED = ":ours";
 /** The ledger tool id for a scan's charges. */
 export const scanTool = (key: "platform" | "own" | undefined) => (key === "platform" ? `geogrid${INCLUDED}` : "geogrid");
 
+const budgetSql = `SELECT (SELECT value FROM settings WHERE org_id = ?1 AND key = ?2) AS cap,
+                (SELECT value FROM settings WHERE org_id = ?1 AND key = ?4) AS ceiling,
+                (SELECT COALESCE(SUM(usd), 0) FROM spend WHERE org_id = ?1 AND at >= ?3 AND (?5 = 0 OR tool NOT LIKE '%' || ?6)) AS spent,
+                (SELECT COUNT(*) FROM scan_tasks t WHERE t.org_id = ?1 AND t.state = 'todo' AND t.attempts = 0
+                   AND (?5 = 0 OR COALESCE((SELECT json_extract(s.data, '$.key') FROM scans s WHERE s.id = t.scan_id), 'own') <> 'platform')) AS waiting`;
+const budgetArgs = (payer: Payer, now: number) =>
+  [payer.id, CAP_ROW, monthStart(now), CEILING_ROW, payer.creds?.source === "own" ? 1 : 0, INCLUDED];
+
+type Limits = { cap: string | null; ceiling: string | null };
+
+function budgetLimits(payer: Payer, row: Limits) {
+  const own = parseCap(row.cap);
+  // An admin can raise or lift the free plan's platform ceiling for one workspace ("none" lifts it).
+  const ceilingUsd = row.ceiling === "none" ? Infinity : parseCap(row.ceiling);
+  const capUsd = effectiveCap(payer.plan, own, ceilingUsd, (payer.creds?.source ?? "platform") === "platform");
+  return { capUsd, ceiling: capUsd !== own };
+}
+
+// Keep the hold visible to every budget reader until queued tasks and lookup charges replace it.
+export async function reserveLead(db: D1, payer: Payer, id: string, usd: number, dailyCap: number, now: number) {
+  const limits = await db.prepare(
+    `SELECT (SELECT value FROM settings WHERE org_id=?1 AND key=?2) AS cap,
+            (SELECT value FROM settings WHERE org_id=?1 AND key=?3) AS ceiling`,
+  ).bind(payer.id, CAP_ROW, CEILING_ROW).first<Limits>();
+  if (!limits) return false;
+  const { capUsd } = budgetLimits(payer, limits);
+  // Recheck both settings in the write so a concurrent change fails closed.
+  const result = await db.prepare(
+    `INSERT INTO spend(org_id,tool,ref,at,usd)
+     SELECT ?1,'lead_hold',?7,?8,?9 FROM (${budgetSql})
+     WHERE cap IS ?10 AND ceiling IS ?11
+       AND (?12 IS NULL OR spent + waiting * ?13 + ?9 <= ?12 + 1e-9)
+       AND (SELECT count(*) FROM leads WHERE org_id=?1 AND created_at>=?14
+            AND (scan_run_id IS NOT NULL OR id IN
+              (SELECT ref FROM spend WHERE org_id=?1 AND tool='lead_hold'))) < ?15`,
+  ).bind(...budgetArgs(payer, now), id, Math.floor(now / 1000), usd, limits.cap, limits.ceiling,
+    capUsd, USD_PER_SERP_QUEUED, new Date(now).toISOString().slice(0, 10), dailyCap).run();
+  return !!result.meta?.changes;
+}
+
+export function releaseLead(db: D1, org: string, id: string) {
+  return db.prepare("DELETE FROM spend WHERE org_id=?1 AND tool='lead_hold' AND ref=?2").bind(org, id);
+}
+
 /** One query: the workspace's cap, this month's total and what it has queued. Never throws. */
 export async function readBudget(db: D1 | null | undefined, payer: Payer, now = Date.now()): Promise<Budget> {
   if (!db) return NO_LEDGER;
   try {
-    const row = await db
-      .prepare(
-        `SELECT (SELECT value FROM settings WHERE org_id = ?1 AND key = ?2) AS cap,
-                (SELECT value FROM settings WHERE org_id = ?1 AND key = ?4) AS ceiling,
-                (SELECT COALESCE(SUM(usd), 0) FROM spend WHERE org_id = ?1 AND at >= ?3 AND (?5 = 0 OR tool NOT LIKE '%' || ?6)) AS spent,
-                (SELECT COUNT(*) FROM scan_tasks t WHERE t.org_id = ?1 AND t.state = 'todo' AND t.attempts = 0
-                   AND (?5 = 0 OR COALESCE((SELECT json_extract(s.data, '$.key') FROM scans s WHERE s.id = t.scan_id), 'own') <> 'platform')) AS waiting`,
-      )
-      .bind(payer.id, CAP_ROW, monthStart(now), CEILING_ROW, payer.creds?.source === "own" ? 1 : 0, INCLUDED)
-      .first<{ cap: string | null; ceiling: string | null; spent: number; waiting: number }>();
-    const own = parseCap(row?.cap);
-    // An admin can raise or lift the free plan's platform ceiling for one workspace ("none" lifts it).
-    const ceilingUsd = row?.ceiling === "none" ? Infinity : parseCap(row?.ceiling);
-    const capUsd = effectiveCap(payer.plan, own, ceilingUsd, (payer.creds?.source ?? "platform") === "platform");
-    return { capUsd, ceiling: capUsd !== own, plan: payer.plan, spentUsd: row?.spent ?? 0, pendingUsd: (row?.waiting ?? 0) * USD_PER_SERP_QUEUED, ledger: true };
+    const row = await db.prepare(budgetSql).bind(...budgetArgs(payer, now))
+      .first<Limits & { spent: number; waiting: number }>();
+    if (!row) return NO_LEDGER;
+    return { ...budgetLimits(payer, row), plan: payer.plan, spentUsd: row.spent, pendingUsd: row.waiting * USD_PER_SERP_QUEUED, ledger: true };
   } catch {
     return NO_LEDGER;
   }

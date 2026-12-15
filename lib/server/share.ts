@@ -7,13 +7,13 @@
  *
  * No Next.js imports.
  */
-import { sameVariant } from "../../tools/geogrid/scan";
+import { fromSummary, toSummary, sameVariant } from "../../tools/geogrid/scan";
 import type { Scan } from "../../tools/geogrid/types";
 import type { D1 } from "./d1";
 
 export type ShareKind = "scan" | "audit" | "reviews" | "citations" | "prospect" | "business";
 
-const TABLES: { kind: ShareKind; table: string }[] = [
+export const TABLES: { kind: ShareKind; table: string }[] = [
   { kind: "scan", table: "scans" },
   { kind: "audit", table: "gbp_audits" },
   { kind: "prospect", table: "prospects" },
@@ -65,4 +65,13 @@ export async function businessScans(db: D1, orgId: string, businessKey: string):
     if (!cur || (sameVariant(s, like) && !sameVariant(cur, like))) latest.set(s.keyword, s);
   }
   return [...latest.values()].sort((a, b) => a.keyword.localeCompare(b.keyword));
+}
+
+export function portalScan(scan: Scan, rivals: boolean) {
+  return rivals ? scan : fromSummary(toSummary(scan));
+}
+
+/** Identical public fields in the server-rendered page and the share API. */
+export function publicScan(scan: Scan, id = "shared"): Scan {
+  return { ...scan, id, runId: "shared", cost: 0, costSource: undefined, schedule: "once", shareToken: undefined, key: undefined, queued: undefined };
 }

@@ -1,0 +1,184 @@
+import type { ReportInput } from "@/lib/lead-input";
+import { reportLinks } from "@/lib/branding/report-links";
+import { estimateCost } from "@/tools/geogrid/grid";
+import { getProvider } from "@/tools/geogrid/providers";
+import { DEFAULT_ZOOM } from "@/tools/geogrid/providers/provider";
+import { newShareToken, type D1 } from "./db";
+import { scanUnits } from "./entitlements";
+import { isShortMapsLink, mapsQuery } from "./maps-query";
+import type { AgentCtx } from "./mcp/tool";
+import { reportSettings } from "./report-settings";
+import { queuedScan } from "./scheduler";
+import { chargeStatement, LOOKUP_TOOL, lookupUsd, MAX_LOOKUP_USD, monthKey, releaseLead, reserveLead } from "./spend";
+import { claimScan, returnAllowance } from "./tenant";
+
+export async function ipHash(ip: string, salt: string) {
+  if (!salt) throw Error("Missing hash key");
+  const bytes = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", bytes.encode(salt), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return Buffer.from(await crypto.subtle.sign("HMAC", key, bytes.encode("lead-ip:" + ip))).toString("hex");
+}
+export const canReadLeads = (role: string, admin: boolean) => role === "owner" || role === "admin" || admin;
+
+// The public token never appears in workspace listings or in the reversible share URL.
+export async function createReport(ctx: AgentCtx, input: ReportInput, hash?: string, maxCostUsd?: number) {
+  const { db, org, demo, payer } = ctx;
+  const { dailyCap, ipCap, gridSize: size } = await reportSettings(db, org);
+  const now = Date.now(),
+    created = new Date(now).toISOString(),
+    id = crypto.randomUUID(),
+    leadToken = newShareToken();
+  const publicForm = "consent" in input;
+  const utm = publicForm ? input : null;
+  // Count and insert in one SQLite statement so concurrent requests cannot share the final slot.
+  const result = await db
+    .prepare(
+      `INSERT INTO leads(id,org_id,created_at,lead_token,name,business,email,phone,city,state,keyword,source,ip_hash,consent,status,utm_source,utm_medium,utm_campaign,utm_term,utm_content)
+ SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,'resolving',?15,?16,?17,?18,?19
+ WHERE (SELECT count(*) FROM leads WHERE org_id=?2 AND created_at>=?20) < ?21
+ AND (?13 IS NULL OR (SELECT count(*) FROM leads WHERE org_id=?2 AND created_at>=?20 AND ip_hash=?13) < ?22)
+ AND (?7 IS NULL OR NOT EXISTS(SELECT 1 FROM leads WHERE org_id=?2 AND created_at>=?20 AND email=?7))`,
+    )
+    .bind(
+      id,
+      org,
+      created,
+      leadToken,
+      input.name ?? null,
+      input.business,
+      input.email ?? null,
+      input.phone ?? null,
+      input.city,
+      input.state ?? null,
+      input.keyword,
+      publicForm ? "public" : "mcp",
+      hash ?? null,
+      Number(publicForm),
+      utm?.utm_source ?? null,
+      utm?.utm_medium ?? null,
+      utm?.utm_campaign ?? null,
+      utm?.utm_term ?? null,
+      utm?.utm_content ?? null,
+      created.slice(0, 10),
+      dailyCap,
+      ipCap,
+    )
+    .run();
+  const base = { leadId: id, leadToken, demo };
+  if (!result.meta?.changes) {
+    if (!publicForm) return null;
+    // Only reveal IP and workspace limits. A duplicate gets a fresh, unbound receipt.
+    const limited = await db.prepare(
+      `SELECT count(*) FROM leads WHERE org_id=?1 AND created_at>=?2
+       HAVING count(*)>=?3 OR count(*) FILTER (WHERE ip_hash=?4)>=?5`,
+    ).bind(org, created.slice(0, 10), dailyCap, hash ?? null, ipCap).first();
+    return limited ? null : { ...base, status: "accepted", scanIds: [] as string[] };
+  }
+  console.info("[notification-intent]", { leadId: id, source: publicForm ? "public" : "mcp" });
+  let reserved = false, billed = 0;
+  function settlement() {
+    return [
+      ...(reserved ? [releaseLead(db, org, id)] : []),
+      ...(billed ? [chargeStatement(db, org, LOOKUP_TOOL, monthKey(now), billed, now)] : []),
+    ];
+  }
+  async function stop(status: string) {
+    await db.batch([
+      ...settlement(),
+      db.prepare("UPDATE leads SET status=?1 WHERE id=?2 AND org_id=?3").bind(status, id, org),
+    ]);
+    return { ...base, status, scanIds: [] as string[] };
+  }
+  try {
+    let query = input.business;
+    if (!demo) {
+      if (!/^https?:\/\//i.test(query)) query = [query, input.city, input.state].filter(Boolean).join(", ");
+      // A short link can resolve to a more expensive Place ID. Reserve before fetching it.
+      const short = isShortMapsLink(query);
+      const lookup = short ? MAX_LOOKUP_USD : lookupUsd(query);
+      const estimate = lookup + estimateCost(size * size, 1, 20, "queued", "maps").usd;
+      if (!publicForm && (maxCostUsd ?? 0) < estimate) return stop("pending_budget");
+      reserved = await reserveLead(db, payer, id, estimate, dailyCap, now);
+      if (!reserved) return stop("pending_budget");
+      if (short) query = await mapsQuery(query);
+    }
+    const [business] = await getProvider(ctx.creds).searchBusinesses(query);
+    billed = demo ? 0 : lookupUsd(query);
+    if (!business) return stop("no_match");
+    const units = scanUnits(size * size);
+    const claim = demo
+      ? null
+      : ctx.keys
+        ? await claimScan(db, org, payer.plan, ctx.keys, units, size, now)
+        : { refusal: "Missing credentials" };
+    if (claim && "refusal" in claim) return stop("pending_budget");
+    const scanId = crypto.randomUUID().replaceAll("-", ""),
+      token = newShareToken();
+    try {
+      const { scan, statements } = queuedScan(db, org, {
+        id: scanId,
+        business,
+        keyword: input.keyword,
+        grid: { shape: "square", size, unit: "mi", spacing: 1, center: { lat: business.lat, lng: business.lng }, disabled: [] },
+        source: "maps",
+        device: "mobile",
+        depth: 20,
+        zoom: DEFAULT_ZOOM,
+        now,
+        mock: demo,
+        key: claim?.key,
+      });
+      await db.batch([
+        ...settlement(),
+        ...statements,
+        db.prepare("UPDATE scans SET share_token=?1 WHERE org_id=?2 AND id=?3").bind(token, org, scanId),
+        db
+          .prepare("UPDATE leads SET status=?1,scan_run_id=?2,scan_ids=?3,share_token=?4 WHERE org_id=?5 AND id=?6")
+          .bind(scan.status, scanId, JSON.stringify([scanId]), token, org, id),
+      ]);
+      return { ...base, status: scan.status, scanIds: [scanId], ...reportLinks(ctx.origin, token) };
+    } catch (error) {
+      if (claim) await returnAllowance(db, org, claim.allowance, units, now);
+      throw error;
+    }
+  } catch {
+    return stop("failed");
+  }
+}
+
+export async function leadReport(db: D1, token: string) {
+  return db
+    .prepare(
+      `SELECT l.status,s.share_token,s.data FROM leads l LEFT JOIN scans s
+ ON l.org_id=s.org_id AND s.id=l.scan_run_id AND s.share_token=l.share_token WHERE l.lead_token=?1`,
+    )
+    .bind(token)
+    .first<{ status: string; share_token: string | null; data: string | null }>();
+}
+export async function listLeads(db: D1, org: string, origin: string, limit = 100, offset = 0) {
+  const { results } = await db
+    .prepare(
+      `SELECT l.id,l.created_at,l.name,l.business,l.email,l.phone,l.keyword,l.city,l.state,l.source,l.status,l.scan_ids,s.share_token FROM leads l
+ LEFT JOIN scans s ON l.org_id=s.org_id AND s.id=l.scan_run_id AND s.share_token=l.share_token
+ WHERE l.org_id=?1 ORDER BY l.created_at DESC,l.id LIMIT ?2 OFFSET ?3`,
+    )
+    .bind(org, limit, offset)
+    .all<{
+      id: string;
+      name: string | null;
+      business: string;
+      email: string | null;
+      phone: string | null;
+      keyword: string;
+      city: string;
+      state: string;
+      status: string;
+      scan_ids: string;
+      share_token: string | null;
+    }>();
+  return results.map(({ share_token, scan_ids, ...lead }) => ({
+    ...lead,
+    scanIds: JSON.parse(scan_ids) as string[],
+    links: share_token ? reportLinks(origin, share_token) : null,
+  }));
+}

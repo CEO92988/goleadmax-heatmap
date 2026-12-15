@@ -287,3 +287,26 @@ test("run_geogrid can centre the grid off the business and add a 3-pack scan per
   assert.deepEqual(JSON.parse(rule.sources), ["maps", "pack"]);
   assert.equal(rule.depth, 50, "the run's Maps depth, not the 3-pack's 10");
 });
+
+test("Calm Authority tools create, list and retrieve a report and explicitly change indexing",async()=>{
+ const db=memoryDb()
+ async function run(name:string,args:object){
+ const res=await call<{content:{text:string}[];isError?:boolean}>("tools/call",{name,arguments:args},db)
+ assert.ok(!res.isError,res.content[0].text)
+ return JSON.parse(res.content[0].text)
+ }
+ const report=await run("create_free_report",{business:"https://www.google.com/maps/place/Demo+Heating/@30,-97",city:"Austin",keyword:"heating"})
+ assert.equal(report.status,"complete")
+ assert.equal(report.demo,true)
+ assert.equal(report.scanIds.length,1)
+ for(const id of [report.scanIds[0],report.leadId]){
+ const links=await run("get_report_links",{id})
+ for(const field of ["shareUrl","pdfUrl","pngUrl","storyUrl","ogUrl","emailPreviewUrl","gifUrl"])assert.equal(links[field],report[field])
+ assert.match(links.gifUrl,/heatmap.png\?format=gif$/)
+ }
+ const leads=await run("list_leads",{})
+ assert.equal(leads[0].id,report.leadId)
+ assert.equal(leads[0].lead_token,undefined)
+ assert.deepEqual(await run("set_share_indexing",{indexShares:true}),{indexShares:true})
+ assert.equal(named("create_free_report").readOnlyHint,false)
+})

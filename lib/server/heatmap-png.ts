@@ -72,7 +72,8 @@ async function loadFonts(origin: string): Promise<ImageFont[]> {
 /** The PNG, drawn now and made smaller (lib/server/png.ts). Throws when it can't be drawn. */
 export async function renderHeatmapPng(scan: Scan, brand: ImageBrand, imageFonts: ImageFont[] = [], layout: HeatmapLayout = heatmapLayout(scan)): Promise<Uint8Array<ArrayBuffer>> {
   const res = new ImageResponse(heatmapTree(layout, brand), { width: layout.width, height: layout.height, ...(imageFonts.length ? { fonts: imageFonts } : {}) });
-  return compactPng(new Uint8Array(await res.arrayBuffer()));
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  return layout.height === 1920 || layout.height === 630 ? bytes : compactPng(bytes);
 }
 
 /** 32-bit FNV-1a, as hex: enough to tell two drawings apart in a cache key. */
@@ -108,10 +109,10 @@ function later(work: Promise<unknown>) {
 }
 
 /** A finished scan's PNG from the cache, or drawn now (and cached). A running scan is always drawn now. */
-export async function heatmapPng(scan: Scan, orgId: string, brand: ImageBrand, origin: string, format?: ImageFormat): Promise<{ png: Uint8Array<ArrayBuffer>; cached: boolean; final: boolean }> {
+export async function heatmapPng(scan: Scan, orgId: string, brand: ImageBrand, origin: string, format?: ImageFormat, internalCache=true): Promise<{ png: Uint8Array<ArrayBuffer>; cached: boolean; final: boolean }> {
   const layout = imageLayout(scan, format);
   const final = scan.status !== "running";
-  const cache = final ? cacheStore() : null;
+  const cache = final && internalCache ? cacheStore() : null;
   const key = cache ? heatmapCacheKey(origin, orgId, scan, brand, layout) : null;
   if (cache && key) {
     const hit = await cache.match(key).catch(() => undefined);
@@ -129,7 +130,7 @@ export const heatmapFileName = (scan: Scan) => `${`${scan.business.name}-${scan.
 export async function heatmapPngResponse(scan: Scan, orgId: string, brand: ImageBrand, opts: { format?: ImageFormat; origin: string; audience: "public" | "private"; download?: boolean; headers?: Record<string, string> }): Promise<Response> {
   let out: Awaited<ReturnType<typeof heatmapPng>>;
   try {
-    out = await heatmapPng(scan, orgId, brand, opts.origin, opts.format);
+    out = await heatmapPng(scan, orgId, brand, opts.origin, opts.format, opts.audience === "private");
   } catch (e) {
     console.error("[heatmap]", e);
     return new Response("The heatmap image couldn't be drawn. Try again in a moment.", { status: 500, headers: { "Content-Type": "text/plain; charset=utf-8", ...opts.headers, "Cache-Control": "no-store" } });

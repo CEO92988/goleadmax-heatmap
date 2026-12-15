@@ -31,13 +31,13 @@ export function Booking() {
           target="_blank"
           className="mt-4 inline-flex min-h-12 items-center rounded-xl bg-accent px-5 font-semibold text-accent-fg"
         >
-          Free strategy call ↗
+          Book a review
         </a>
         <p className="mt-3 text-small text-fg-muted">{url}</p>
       </div>
       <svg
         role="img"
-        aria-label="Scan to book a free strategy call"
+        aria-label="Scan to book a review"
         shapeRendering="crispEdges"
         className="size-36 rounded-lg bg-white text-black"
         viewBox={`0 0 ${size} ${size}`}

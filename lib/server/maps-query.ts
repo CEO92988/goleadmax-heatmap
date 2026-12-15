@@ -1,11 +1,13 @@
 import { parseBusinessInput } from "../../tools/geogrid/parse";
 
+export const isShortMapsLink = (value: string) => /^https:\/\/(?:maps\.app\.goo\.gl|goo\.gl\/maps|share\.google|g\.page)\//i.test(value.trim());
+
 /** Short profile links have no listing information in the path. Resolve only
  * Google's shortener, never fetch the destination, and reject opaque links
  * before sending them to the paid listings provider. */
 export async function mapsQuery(raw: string, request: typeof fetch = fetch) {
   const value = raw.trim();
-  if (!/^https:\/\/(?:maps\.app\.goo\.gl|goo\.gl\/maps|share\.google|g\.page)\//i.test(value)) return value;
+  if (!isShortMapsLink(value)) return value;
   const message = "Open the Google link and paste the full Maps address, or enter the business name and city.";
   let destination: URL;
   try {

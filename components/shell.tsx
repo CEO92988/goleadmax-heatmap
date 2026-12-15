@@ -21,6 +21,7 @@ const SECTIONS: [path: string, label: string][] = [
   ["/tools/ai-visibility", "AI visibility"],
   ["/tools/prospects", "Prospects"],
   ["/clients", "Clients"],
+  ["/leads", "Leads"],
   ["/settings", "Settings"],
   ["/upgrade", "Upgrade"],
   ["/admin", "Admin"],

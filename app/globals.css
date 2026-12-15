@@ -266,7 +266,7 @@
   /* Body text is Inter Tight, headings are Geist: the landing page's set. Numbers (font-mono) use the body
      font with even-width digits; only code, keys and DNS records (font-code) are monospace. */
   --font-sans: var(--font-inter-tight), var(--font-geist-sans, system-ui), system-ui, sans-serif;
-  --font-head: var(--font-geist-sans, system-ui), var(--font-inter-tight), system-ui, sans-serif;
+  --font-head: var(--font-inter-tight), system-ui, sans-serif;
   --font-mono: var(--font-inter-tight), var(--font-geist-sans, system-ui), system-ui, sans-serif;
   --font-code: var(--font-geist-mono, ui-monospace), ui-monospace, monospace;
 }
@@ -582,25 +582,28 @@ button.gg-pin:focus-visible { outline: 2px solid var(--fg); outline-offset: 3px;
 .report-theme[data-report-theme="dark"] {
   --bg: #0a0a0c;
   --surface: #111116;
-  --surface-2: #18181f;
+  --surface-2: #16161c;
   --border: #2a2a30;
   --line: var(--border);
   --border-strong: #34343c;
   --fg: #f5f5f5;
   --fg-strong: var(--fg);
-  --fg-muted: #aaaab2;
+  --fg-muted: #a3a3ad;
   --fg-subtle: #9a9a9a;
   --map-land: #14151a;
   --map-street: #202129;
   --map-road: #34343c;
   --rank-s1: #2bff6b;
-  --rank-s2: #71ef64;
-  --rank-s3: #f8de57;
-  --rank-s4: #ffcd47;
-  --rank-s5: #ff923e;
-  --rank-s6: #ff6262;
-  --rank-s7: #ef394e;
-  --rank-s8: #ba2337;
+  --rank-s2: #2bff6b;
+  --rank-s3: #f0c52b;
+  --rank-s4: #f0c52b;
+  --rank-s5: #f5a524;
+  --rank-s6: #ff7a45;
+  --rank-s7: #ff7a45;
+  --rank-s8: #ff7a45;
+  --rank-s6-fg: #04130a;
+  --rank-s7-fg: #04130a;
+  --rank-s8-fg: #04130a;
   --accent-strong: var(--accent);
   --accent-soft: color-mix(in oklab, var(--accent) 10%, var(--surface));
 }
@@ -624,4 +627,15 @@ button.gg-pin:focus-visible { outline: 2px solid var(--fg); outline-offset: 3px;
   .report-theme { print-color-adjust: exact; }
   .report-theme button[aria-label="Switch theme"] { display: none; }
   .report-panel { break-inside: avoid; }
+}
+.report-theme :is(main, section, header, article) { min-width: 0; }
+.report-theme :is(h1,h2) { font-weight: 600; letter-spacing: -.03em; text-wrap: balance; }
+.report-theme :is(button, a) { cursor: pointer; text-underline-offset: 4px; }
+.report-theme :is(button, a):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.report-theme .gg-pin[data-kind="none"]:not([data-selected]) { background: var(--surface); color: var(--fg); box-shadow: inset 0 0 0 2px #e5484d; }
+.report-theme .report-panel { background: var(--surface); border-radius: 14px; }
+.report-theme .text-metric { font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce), print {
+  .report-theme .gg-pin { animation: none !important; box-shadow: none !important; }
+  .report-theme .gg-pin[data-kind="none"] { outline: 2px solid #e5484d; }
 }
