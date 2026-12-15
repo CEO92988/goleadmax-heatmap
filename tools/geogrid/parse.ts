@@ -33,6 +33,14 @@ export function parseBusinessInput(raw: string): ParsedInput {
         out.name = name[1].replace(/\+/g, " ");
       }
     }
+    try {
+      const params = new URL(text).searchParams;
+      const query = params.get("query") || params.get("q");
+      if (!out.name && query && !/^(?:place_id:|-?[0-9.]+,)/i.test(query)) out.name = query;
+      if (query?.startsWith("place_id:")) out.placeId = query.slice(9);
+    } catch {
+      // Keep any name parsed from a partially pasted URL.
+    }
     // !3d…!4d… is the place itself; @lat,lng is only where the camera was.
     const exact = text.match(new RegExp(`!3d${NUM}!4d${NUM}`)) ?? text.match(new RegExp(`@${NUM},${NUM}`)) ?? text.match(new RegExp(`[?&](?:q|ll|query)=${NUM}(?:,|%2C)${NUM}`));
     if (exact) {

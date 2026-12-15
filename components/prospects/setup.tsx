@@ -116,12 +116,12 @@ export function ProspectSetup() {
       </div>
 
       <div className="mx-auto max-w-[600px]">
-        <h1 className="mb-5 text-[30px] font-medium tracking-[-.03em] md:text-display">New report</h1>
+        <h1 className="mb-5 text-[30px] font-medium tracking-[-.03em] md:text-display">New visibility report</h1>
 
         <section aria-label="Report setup" className={card}>
           <div className="space-y-7 p-5">
             <div>
-              <h2 className={`${label} mb-2.5`}>Business</h2>
+              <h2 className={`${label} mb-2.5`}>Business name or Google Maps profile link</h2>
               {business ? (
                 <div className="flex items-center gap-3 rounded-inset bg-surface-2 p-3">
                   <span className="grid size-10 shrink-0 place-items-center rounded-full bg-inverse text-inverse-fg">

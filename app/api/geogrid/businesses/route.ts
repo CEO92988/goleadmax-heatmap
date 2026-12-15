@@ -1,3 +1,4 @@
+import { mapsQuery } from "@/lib/server/maps-query";
 import { getSettingsDb } from "@/lib/server/app-settings";
 import { capMessage, charge, LOOKUP_TOOL, lookupUsd, monthKey, readBudget } from "@/lib/server/spend";
 import { getProvider } from "@/tools/geogrid/providers";
@@ -9,13 +10,20 @@ export async function GET(request: Request) {
   const ws = await apiWorkspace();
   if (ws instanceof Response) return ws;
   const url = new URL(request.url);
-  const q = (url.searchParams.get("q") ?? "").slice(0, 600);
+  let q = (url.searchParams.get("q") ?? "").slice(0, 600);
   const lat = Number(url.searchParams.get("lat"));
   const lng = Number(url.searchParams.get("lng"));
   const near = url.searchParams.has("lat") && Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : undefined;
   const provider = getProvider(ws.creds);
   // The real provider bills per lookup, so don't search on every keystroke of a short query.
   if (provider.id !== "mock" && q.trim().length < 3) return Response.json({ provider: provider.id, businesses: [] });
+  if (provider.id !== "mock") {
+    try {
+      q = await mapsQuery(q);
+    } catch (e) {
+      return Response.json({ provider: provider.id, businesses: [], error: (e as Error).message }, { status: 400 });
+    }
+  }
   const usd = provider.id === "mock" ? 0 : lookupUsd(q);
   const db = usd ? await getSettingsDb() : null;
   if (db) {
