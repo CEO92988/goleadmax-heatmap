@@ -1,3 +1,6 @@
+import { publicScan } from "@/lib/server/share";
+import { indexShares } from "@/lib/server/indexing";
+import { siteOrigin } from "@/lib/server/public-site";
 import { envOnly } from "@/tools/geogrid/providers";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
@@ -38,13 +41,24 @@ const load = cache(async (token: string) => {
   const id = result.found.orgId;
   const plan = await orgPlan(db, id).catch(() => "free" as const);
   const branding = host || can(plan, "branding") ? await readBranding(db, id) : EMPTY_BRANDING;
-  return { result, branding: host ? { ...branding, hideBranding: true } : branding, badge: !host && rulesFor(plan).badge, whiteLabel: !!host };
+  return {
+    result,
+    indexed: await indexShares(db, id).catch(() => false),
+    branding: host ? { ...branding, hideBranding: true } : branding,
+    badge: !host && rulesFor(plan).badge,
+    whiteLabel: !!host,
+  };
 });
 
 export async function generateMetadata(props: PageProps<"/share/[token]">): Promise<Metadata> {
   const { token } = await props.params;
-  const { result } = await load(token);
-  const base = { ...PRIVATE, icons: { icon: shareAsset(token, "icon") } };
+  const { result, indexed } = await load(token);
+  const origin = siteOrigin(await headers());
+  const base: Metadata = {
+    ...PRIVATE,
+    ...(indexed ? { robots: { index: true, follow: true }, alternates: { canonical: origin + "/share/" + token } } : {}),
+    icons: { icon: shareAsset(token, "icon") },
+  };
   const report = result?.report;
   const h = await headers();
   const host = h.get("host");
@@ -52,7 +66,7 @@ export async function generateMetadata(props: PageProps<"/share/[token]">): Prom
   const title = report.name + ": local rank report";
   const description = reportDescription(report);
   const image = {
-    url: (h.get("x-forwarded-proto") === "http" ? "http" : "https") + "://" + host + shareAsset(token, "og"),
+    url: origin + shareAsset(token, "og"),
     width: 1200,
     height: 630,
     alt: title,
@@ -86,7 +100,11 @@ export default async function SharePage(props: PageProps<"/share/[token]">) {
         ) : result?.found.kind === "prospect" ? (
           <SharedProspect token={token} />
         ) : (
-          <ShareView token={token} />
+          <ShareView
+            key={token}
+            token={token}
+            initial={result.found.kind === "scan" && result.report?.scans[0] ? publicScan(result.report.scans[0]) : undefined}
+          />
         )}
         {!result?.portal && badge && <MadeWithBadge />}
       </BrandingProvider>

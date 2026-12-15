@@ -146,6 +146,7 @@ export function Sidebar({ open = false }: { open?: boolean }) {
   const provider = useProvider();
   const clients = useClients();
   const workspace = workspaceItems(loaded ? scans.length : undefined, clients.loaded ? clients.clients.length : undefined);
+  if (ws?.admin || ws?.role === "admin" || ws?.role === "owner") workspace.push({ href: "/leads", label: "Leads", icon: "IdentificationCard" });
   const spend = spendThisMonth(scans);
   // Ask again when a scan is added, and on every move between pages (an audit or a settings change may have happened).
   const ledger = useLedger(`${scans.length}:${path}`);

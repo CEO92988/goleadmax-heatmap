@@ -29,6 +29,7 @@ import { citationTools } from "./citations";
 import { clientTools, portalDomainTools } from "./clients";
 import { gbpAuditTools } from "./gbp-audit";
 import { geogridTools } from "./geogrid";
+import { leadTools } from "./leads";
 import { reviewsTools } from "./reviews";
 import { DEMO_NOTE, line, tool, ToolError, type AgentCtx, type McpTool } from "./tool";
 
@@ -98,7 +99,7 @@ const getBudget = tool({
  * only where custom portal domains are set up (`domains`, the CF_SAAS_* settings).
  */
 export function agentTools(domains = saasReady(saasEnv())): McpTool[] {
-  return [findBusiness, getBudget, ...clientTools, ...(domains ? portalDomainTools : []), ...registry.filter((t) => t.status === "live").flatMap((t) => ADAPTERS[t.id] ?? [])];
+  return [findBusiness, getBudget, ...leadTools, ...clientTools, ...(domains ? portalDomainTools : []), ...registry.filter((t) => t.status === "live").flatMap((t) => ADAPTERS[t.id] ?? [])];
 }
 
 /**

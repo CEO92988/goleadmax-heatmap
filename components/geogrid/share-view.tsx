@@ -28,13 +28,14 @@ import { MapSkeleton } from "@/components/ui/skeleton";
 
 /**
  * The public, read-only view behind a share link: one scan, or one GBP audit.
- * It loads through /api/share/<token> only, so it works without the site
+ * Scans arrive with the page. Other records load through /api/share/<token>, so it works without the site
  * password and never touches the lists, settings or anything that costs money.
  */
-export function ShareView({ token }: { token: string }) {
-  const [state, setState] = useState<{ scan?: Scan; scans?: Scan[]; audit?: Audit; reviews?: ReviewRun; citations?: CitationRun; gone?: boolean }>({});
+export function ShareView({ token, initial }: { token: string; initial?: Scan }) {
+  const [state, setState] = useState<{ scan?: Scan; scans?: Scan[]; audit?: Audit; reviews?: ReviewRun; citations?: CitationRun; gone?: boolean }>({ scan: initial });
 
   useEffect(() => {
+    if (initial) return;
     let alive = true;
     fetch(`/api/share/${encodeURIComponent(token)}`)
       .then(async (r) => (r.ok ? ((await r.json()) as { scan?: unknown; scans?: unknown; audit?: unknown; reviews?: unknown; citations?: unknown }) : null))
@@ -43,7 +44,7 @@ export function ShareView({ token }: { token: string }) {
     return () => {
       alive = false;
     };
-  }, [token]);
+  }, [token, initial]);
 
   if (state.gone) {
     return (
@@ -67,7 +68,7 @@ export function ShareView({ token }: { token: string }) {
     <main>
       <header className="mx-auto flex max-w-6xl flex-wrap items-center gap-3 px-4 py-5">
         <BrandMark />
-        <h1 className="min-w-0 flex-1 basis-48 text-title font-semibold">Prepared for {state.scan.business.name}</h1>
+        <p className="min-w-0 flex-1 basis-48 text-title font-semibold">Prepared for {state.scan.business.name}</p>
         <PdfLink token={token} />
         <ThemeToggle />
       </header>

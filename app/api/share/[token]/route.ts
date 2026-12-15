@@ -3,7 +3,7 @@ import { PORTAL_HOST_HEADER } from "@/lib/server/gate";
 import { domainOwner } from "@/lib/server/portal-domains";
 import { rulesFor } from "@/lib/server/entitlements";
 import { prospectBundle } from "@/lib/server/prospects";
-import { businessScans, sharedRecord } from "@/lib/server/share";
+import { businessScans, sharedRecord, portalScan, publicScan } from "@/lib/server/share";
 import { orgPlan } from "@/lib/server/tenant";
 import { readPortal } from "@/lib/server/portal";
 import type { CitationRun } from "@/tools/citations/types";
@@ -40,17 +40,16 @@ export async function GET(req: Request, ctx: RouteContext<"/api/share/[token]">)
   if (portalHost && (await domainOwner(db, portalHost)) !== found.orgId) return notFound();
   const badge = portalHost ? false : rulesFor(await orgPlan(db, found.orgId).catch(() => "free" as const)).badge;
 
-  const strip = (scan: Scan, id: string): Scan => ({ ...scan, id, runId: "shared", cost: 0, costSource: undefined, schedule: "once", shareToken: undefined });
   switch (found.kind) {
     case "scan":
-      return json({ scan: strip(JSON.parse(found.data) as Scan, "shared"), badge }, 200, robots);
+      return json({ scan: publicScan(JSON.parse(found.data) as Scan, "shared"), badge }, 200, robots);
     case "business": {
       // The client's portal switches: off, Heatmaps off or a hidden keyword leave the scans out.
       const portal = await readPortal(db, found.orgId, found.data).catch(() => null);
       if (!portal?.on || !portal.sections.heatmaps) return notFound();
       const scans = (await businessScans(db, found.orgId, found.data)).filter((s) => !portal.hiddenKeywords.includes(s.keyword));
       if (!scans.length) return notFound();
-      return json({ scans: scans.map((s, i) => strip(s, `shared-${i}`)), badge }, 200, robots);
+      return json({ scans: scans.map((s, i) => publicScan(portalScan(s, portal.sections.rivals), `shared-${i}`)), badge }, 200, robots);
     }
     case "audit": {
       const audit = JSON.parse(found.data) as Audit;

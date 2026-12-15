@@ -1,3 +1,4 @@
+import { cachedRender, renderKey } from "@/lib/server/render-cache";
 import { reportAsset } from "@/lib/server/report-assets";
 import { getDb, SHARE_TOKEN } from "@/lib/server/db";
 import { PORTAL_HOST_HEADER } from "@/lib/server/gate";
@@ -19,6 +20,16 @@ export async function GET(req: Request, ctx: RouteContext<"/share/[token]/heatma
   if (query.size) return reportAsset(req, token, query.get("format") ?? "");
   const db = SHARE_TOKEN.test(token) ? await getDb() : null;
   const shared = db ? await sharedHeatmap(db, token, req.headers.get(PORTAL_HOST_HEADER)) : null;
-  if (!shared) return new Response("This link is off or doesn't exist.", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", ...robots } });
-  return heatmapPngResponse(shared.scan, shared.orgId, shared.brand, { origin: new URL(req.url).origin, audience: "public", headers: robots });
+  if (!shared)
+    return new Response("This link is off or doesn't exist.", {
+      status: 404,
+      headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", ...robots },
+    });
+  return cachedRender(renderKey(new URL(req.url).origin, token, "standard", shared.scan, shared.brand), () =>
+    heatmapPngResponse(shared.scan, shared.orgId, shared.brand, {
+      origin: new URL(req.url).origin,
+      audience: "public",
+      headers: robots,
+    }),
+  );
 }

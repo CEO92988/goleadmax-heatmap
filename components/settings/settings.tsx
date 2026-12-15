@@ -10,6 +10,7 @@ import { DataForSeoCard, PlacesCard } from "./keys";
 import { api, card, type SettingsStatus } from "./parts";
 import { InvoicesCard, LockedCard, PlanCard } from "./plan";
 import { AddonsCard, DomainCard } from "./portal-domain";
+import { ReportSettings } from "./reports";
 import { SpendCard } from "./spend";
 import { Team } from "./team";
 import { useWorkspace } from "@/components/account/workspace";
@@ -113,6 +114,7 @@ export function Settings({ tab }: { tab: SettingsTab }) {
           </>
         ) : (
           <>
+            {manager && <ReportSettings />}
             <DataForSeoCard status={status} onStatus={onStatus} onBalance={(usd) => setBalance({ source: source ?? "saved", usd })} />
             {ownKeys && <SpendCard key={String(status.spend.capUsd)} status={status} onStatus={onStatus} balance={source !== "saved" ? null : balance?.source === source ? balance.usd : undefined} />}
             {ownKeys && <PlacesCard status={status} onStatus={onStatus} />}
