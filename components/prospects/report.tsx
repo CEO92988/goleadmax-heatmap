@@ -2,6 +2,8 @@
 
 import { useMemo } from "react";
 import { Compass, GridNine, IdentificationCard, ShieldCheck, Star, StarHalf, Storefront } from "@phosphor-icons/react";
+import { Booking, Visibility } from "@/components/branding/report";
+import { gapOrder } from "@/tools/geogrid/insights";
 import { ScoreRing } from "@/components/gbp-audit/report";
 import { GridMap } from "@/components/geogrid/grid-map";
 import { InfoTip } from "@/components/ui/tooltip";
@@ -35,7 +37,7 @@ function ScoreCard({ r, reviews }: { r: Report; reviews: { you: number | null; t
   return (
     <section aria-label="Local Visibility score" className={`${card} p-5 sm:p-[22px]`}>
       <div className="grid items-center gap-6 lg:grid-cols-[auto_minmax(0,1fr)]">
-        <div className="flex items-center gap-5">
+        <div className="flex items-center gap-5 max-sm:flex-col">
           {r.score == null ? <div className="grid size-[132px] shrink-0 place-items-center rounded-full border-[11px] border-track font-mono text-h2 font-semibold">–</div> : <ScoreRing score={r.score} />}
           <div className="min-w-0">
             <h2 className="flex items-center gap-0.5 text-title font-semibold">
@@ -211,6 +213,7 @@ export function ProspectReport({ bundle, header, footer }: { bundle: ProspectBun
   const { prospect, scans, audit } = bundle;
   const r = useMemo(() => buildProspectReport(scans, audit, prospect.keywords), [scans, audit, prospect.keywords]);
   const b = prospect.business;
+  const ordered = [...r.keywords].sort((a, b) => gapOrder(a.scan, b.scan));
   const you = r.competitors.find((c) => c.you);
   const top3 = r.competitors.filter((c) => !c.you).slice(0, 3).map((c) => c.reviews).filter((v): v is number => v != null);
   const reviews = { you: you?.reviews ?? audit?.subject.reviews ?? b.reviews ?? null, them: top3.length ? top3.reduce((a, c) => a + c, 0) / top3.length : null };
@@ -223,6 +226,7 @@ export function ProspectReport({ bundle, header, footer }: { bundle: ProspectBun
           <Storefront weight="fill" className="size-[22px]" />
         </span>
         <div className="min-w-0">
+          <p className="mb-1 text-small text-fg-muted">Prepared for</p>
           <h1 className="text-[30px] leading-[1.15] font-medium tracking-[-.03em] md:text-display">{b.name}</h1>
           <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-2 text-small font-medium">
             {b.rating != null && (
@@ -239,7 +243,23 @@ export function ProspectReport({ bundle, header, footer }: { bundle: ProspectBun
         </div>
       </header>
 
-      <ScoreCard r={r} reviews={reviews} />
+      {ordered.length ? <Visibility scan={ordered[0].scan} /> : <p className="report-panel">No map scans are available yet.</p>}
+      {ordered.length > 0 && (
+        <section aria-label="Heatmaps" className="mt-9">
+          <h2 className="mb-3.5 flex items-center gap-0.5 text-h2 font-semibold">
+            Heatmaps
+            <InfoTip label="heatmaps" width={272}>
+              Where the business ranks in Google Maps when someone searches from each point of the grid. Green is the top 3; red is far down or not found.
+            </InfoTip>
+          </h2>
+          <div className={`grid gap-[18px] ${r.keywords.length > 1 ? "md:grid-cols-2" : "max-w-[640px]"} ${r.keywords.length > 2 ? "xl:grid-cols-3" : ""}`}>
+            {ordered.map((k) => (
+              <KeywordMap key={k.keyword} k={k} />
+            ))}
+          </div>
+        </section>
+      )}
+      <div className="mt-9"><ScoreCard r={r} reviews={reviews} /></div>
 
       {r.moves.length > 0 && (
         <section aria-label="Next moves" className="mt-9">
@@ -257,24 +277,11 @@ export function ProspectReport({ bundle, header, footer }: { bundle: ProspectBun
         </section>
       )}
 
-      <section aria-label="Heatmaps" className="mt-9">
-        <h2 className="mb-3.5 flex items-center gap-0.5 text-h2 font-semibold">
-          Heatmaps
-          <InfoTip label="heatmaps" width={272}>
-            Where the business ranks in Google Maps when someone searches from each point of the grid. Green is the top 3; red is far down or not found.
-          </InfoTip>
-        </h2>
-        <div className={`grid gap-[18px] ${r.keywords.length > 1 ? "md:grid-cols-2" : "max-w-[640px]"} ${r.keywords.length > 2 ? "xl:grid-cols-3" : ""}`}>
-          {r.keywords.map((k) => (
-            <KeywordMap key={k.keyword} k={k} />
-          ))}
-        </div>
-      </section>
-
       <div className="mt-9">
         <Competitors rows={r.competitors} />
       </div>
 
+      <Booking />
       {footer && <div className="mt-10">{footer}</div>}
     </>
   );

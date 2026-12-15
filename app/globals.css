@@ -264,10 +264,10 @@
 
   /* Body text is Inter Tight, headings are Geist: the landing page's set. Numbers (font-mono) use the body
      font with even-width digits; only code, keys and DNS records (font-code) are monospace. */
-  --font-sans: var(--font-inter-tight), var(--font-geist-sans), system-ui, sans-serif;
-  --font-head: var(--font-geist-sans), var(--font-inter-tight), system-ui, sans-serif;
-  --font-mono: var(--font-inter-tight), var(--font-geist-sans), system-ui, sans-serif;
-  --font-code: var(--font-geist-mono), ui-monospace, monospace;
+  --font-sans: var(--font-inter-tight), var(--font-geist-sans, system-ui), system-ui, sans-serif;
+  --font-head: var(--font-geist-sans, system-ui), var(--font-inter-tight), system-ui, sans-serif;
+  --font-mono: var(--font-inter-tight), var(--font-geist-sans, system-ui), system-ui, sans-serif;
+  --font-code: var(--font-geist-mono, ui-monospace), ui-monospace, monospace;
 }
 
 @theme {
@@ -564,3 +564,62 @@ button.gg-pin:focus-visible { outline: 2px solid var(--fg); outline-offset: 3px;
 
 /* Numbers line up in columns: font-mono is the body font with even-width digits. */
 .font-mono { font-variant-numeric: tabular-nums; }
+
+/* GoLeadMax report palette. Workspace variables on BrandingProvider take precedence. */
+.report-theme {
+  --accent: #2bff6b;
+  --accent-fg: #0a0a0c;
+  --rank-none: #ff4756;
+  --rank-none-fg: #12090b;
+  --glow-opacity: .54;
+  overflow-wrap: anywhere;
+  color: var(--fg);
+  background: var(--bg);
+  min-height: 100dvh;
+}
+[data-theme="dark"] .report-theme {
+  --bg: #0a0a0c;
+  --surface: #111116;
+  --surface-2: #18181f;
+  --border: #2a2a30;
+  --line: var(--border);
+  --border-strong: #34343c;
+  --fg: #f5f5f5;
+  --fg-strong: var(--fg);
+  --fg-muted: #aaaab2;
+  --fg-subtle: #9a9a9a;
+  --map-land: #14151a;
+  --map-street: #202129;
+  --map-road: #34343c;
+  --rank-s1: #2bff6b;
+  --rank-s2: #71ef64;
+  --rank-s3: #f8de57;
+  --rank-s4: #ffcd47;
+  --rank-s5: #ff923e;
+  --rank-s6: #ff6262;
+  --rank-s7: #ef394e;
+  --rank-s8: #ba2337;
+  --accent-strong: var(--accent);
+  --accent-soft: color-mix(in oklab, var(--accent) 10%, var(--surface));
+}
+.report-panel {
+  padding: clamp(20px, 3vw, 36px);
+  background: radial-gradient(ellipse at top right, color-mix(in oklab, var(--accent) 8%, transparent), transparent 72%), var(--surface);
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border);
+}
+.report-theme .gg-pin:is([data-kind="rank"],[data-kind="none"]):not([data-selected]) {
+  box-shadow: 0 0 0 1px var(--pin-ring), 0 0 14px color-mix(in srgb, var(--pin-bg, var(--rank-none)) 42%, transparent);
+}
+.report-theme button[aria-label="Switch theme"] { width: 44px; height: 44px; }
+@media (width < 640px) {
+  .report-theme [aria-label="Competitors"] table { min-width: 0; table-layout: fixed; }
+  .report-theme [aria-label="Competitors"] :is(th,td) { padding: 10px 5px; }
+  .report-theme [aria-label="Competitors"] :is(th,td):is(:nth-child(2),:nth-child(3)) { display:none; }
+  .report-theme [aria-label="Competitors"] :is(th,td):first-child { width: 55%; }
+}
+@media print {
+  .report-theme { print-color-adjust: exact; }
+  .report-theme button[aria-label="Switch theme"] { display: none; }
+  .report-panel { break-inside: avoid; }
+}

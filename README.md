@@ -1,3 +1,5 @@
+**GoLeadMax Heatmap by CEO929 Business Solutions** is a branded fork of [BennettBlackCode/heatmapseo](https://github.com/BennettBlackCode/heatmapseo), distributed under [AGPL-3.0](LICENSE). Upstream attribution and third-party notices are retained.
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/logo-dark.svg">
@@ -32,7 +34,7 @@
 - **Repeating scans.** Weekly, monthly or custom schedules, with a monthly spend cap.
 - **More local SEO tools.** GBP audit against competitors, citation checker, review tracking, AI visibility and prospect reports.
 - **Sharing.** Public share links with the workspace's logo and colors. Workspaces have team seats.
-- **Heatmap images.** Every scan has a PNG of its heatmap, with the business, keyword, numbers and branding, at `/share/<token>/heatmap.png` for anyone with the link and at `/api/geogrid/scans/<id>/heatmap.png` for the workspace. It's also the share link's preview image in chats and social posts.
+- **Heatmap images.** Every scan has a PNG of its heatmap, with the business, keyword, numbers and branding, at `/share/<token>/heatmap.png` for anyone with the link and at `/api/geogrid/scans/<id>/heatmap.png` for the workspace. Append `?format=story` to either URL for a vertical image. Public reports use `?format=og` for social previews, `?format=icon` for their icon and `?format=pdf` for downloads. These variants work with the Worker’s existing public share path.
 - **MCP server.** Claude or any MCP client can list scans, read results and schedule new ones. `get_scan` sends the heatmap as an image, so the agent sees the map itself.
 
 ## Demo

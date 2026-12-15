@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { useAppliedTheme } from "@/lib/use-applied-theme";
 import { Map as MlMap, Marker, type GeoJSONSource } from "maplibre-gl";
 import { distanceKm, gridBounds, gridRadius, offset, toKm } from "@/tools/geogrid/grid";
+import { staticDots } from "@/tools/geogrid/static-grid";
 import type { Palette, PinDatum } from "@/tools/geogrid/scale";
 import type { GridPoint, GridSpec, LatLng } from "@/tools/geogrid/types";
 import { firstLabelLayer, loadBaseStyle, readMapPalette, tintMap, tintStyle } from "./basemap";
@@ -144,6 +145,8 @@ export function GridMap({ grid, points, pins, glow = true, palette = "classic", 
     };
     frameRef.current = frame;
 
+    const fail = () => { if (!dead) setFailed(true); };
+    const timeout = window.setTimeout(fail, 12000);
     loadBaseStyle()
       .then((style) => {
         if (dead) return;
@@ -167,9 +170,11 @@ export function GridMap({ grid, points, pins, glow = true, palette = "classic", 
         mapRef.current = map;
         map.once("load", () => {
           if (dead || !map) return;
+          window.clearTimeout(timeout);
           setReady(true);
         });
-        map.on("error", (e) => console.warn("[map]", e.error?.message ?? e));
+        map.on("error", fail);
+        map.on("webglcontextlost", fail);
         // Until someone pans or zooms by hand, keep the grid framed when the layout changes size.
         let touched = false;
         map.on("movestart", (e) => {
@@ -197,6 +202,7 @@ export function GridMap({ grid, points, pins, glow = true, palette = "classic", 
 
     return () => {
       dead = true;
+      window.clearTimeout(timeout);
       el.removeEventListener("click", onClick);
       el.removeEventListener("animationend", onAnimEnd);
       pinsById.clear();
@@ -210,11 +216,11 @@ export function GridMap({ grid, points, pins, glow = true, palette = "classic", 
   useEffect(() => {
     const map = mapRef.current;
     const el = containerRef.current;
-    if (!ready || !map || !el) return;
+    if (failed || !ready || !map || !el) return;
     onReady?.({ map, container: el });
     return () => onReady?.(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready]);
+  }, [ready, failed]);
 
   /* ── Camera ── */
   const padKey = `${padding.top},${padding.right},${padding.bottom},${padding.left}`;
@@ -474,15 +480,26 @@ export function GridMap({ grid, points, pins, glow = true, palette = "classic", 
 
   return (
     <div className={`isolate overflow-hidden ${className}`}>
-      <div ref={containerRef} data-palette={palette} className={`gg-map absolute inset-0 transition-opacity duration-300 ${ready ? "opacity-100" : "opacity-0"}`} />
+      <div ref={containerRef} data-palette={palette} className={`gg-map absolute inset-0 transition-opacity duration-300 ${ready && !failed ? "opacity-100" : "opacity-0"}`} />
       {!ready && !failed && (
-        <div className="absolute inset-0 grid place-items-center bg-map-land">
-          <span className="rounded-full bg-surface px-3 py-1.5 text-caption text-fg-subtle shadow-pop">Loading map…</span>
+        <div role="status" className="absolute inset-0 grid place-content-center justify-items-center gap-5 bg-map-land">
+          <div aria-hidden className="grid grid-cols-5 gap-3">
+            {Array.from({length:25}, (_,i)=><span key={i} className="size-2.5 rounded-full bg-accent motion-safe:animate-pulse" style={{animationDelay:(i%5+Math.floor(i/5))*90+"ms"}} />)}
+          </div>
+          <span className="text-small font-medium text-fg-muted">Mapping local visibility…</span>
         </div>
       )}
       {failed && (
-        <div className="absolute inset-0 grid place-items-center bg-map-land p-6 text-center">
-          <p className="max-w-[260px] text-small text-fg-muted">The basemap couldn&apos;t load. Check your connection and reload. Scan data is not affected.</p>
+        <div className="absolute inset-0 flex flex-col items-center bg-map-land" style={{ paddingTop: padding.top, paddingRight: padding.right, paddingBottom: padding.bottom, paddingLeft: padding.left }}>
+          <svg className="min-h-0 w-full flex-1" role="img" aria-label="Static rank grid" viewBox={`0 0 ${grid.size} ${grid.size}`}>
+            {staticDots(points,pins).map(d=><g key={d.i} onClick={()=>onPinClick?.(d.i)}>
+              <title>{d.title}</title>
+              <circle cx={d.x} cy={d.y} r={d.r+.1} fill={d.fill} opacity=".15"/>
+              <circle cx={d.x} cy={d.y} r={d.r} fill={d.fill}/>
+              <text x={d.x} y={d.y+.11} textAnchor="middle" fontSize=".33" fontWeight="bold" fill={d.ink}>{d.label}</text>
+            </g>)}
+          </svg>
+          <p className="text-caption text-fg-muted">Rank grid · North at top</p>
         </div>
       )}
     </div>

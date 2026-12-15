@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { LinkBreak } from "@phosphor-icons/react";
+import { PdfLink } from "@/components/branding/report";
 import { BrandFooter, BrandMark } from "@/components/branding/brand";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { DemoBadge } from "@/components/ui/controls";
@@ -58,7 +59,7 @@ export function SharedProspect({ token }: { token: string }) {
               </div>
             </div>
           }
-          footer={<BrandFooter />}
+          footer={<><PdfLink token={token} /><BrandFooter className="mt-4" /></>}
         />
       ) : (
         <ReportSkeleton split="lg:grid-cols-1" />

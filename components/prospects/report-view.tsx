@@ -128,13 +128,13 @@ export function ProspectView({ id }: { id: string }) {
   );
 
   return (
-    <BrandingProvider value={branding}>
+    <div className="report-theme"><BrandingProvider value={branding}>
       <ProspectReport bundle={bundle} header={header} footer={<BrandFooter />} />
       {sharing && (
         <ShareLinkDialog token={token} endpoint={`/api/prospects/${encodeURIComponent(id)}/share`} onToken={(t) => setBundle((cur) => (cur ? { ...cur, prospect: { ...cur.prospect, shareToken: t } } : cur))} onClose={() => setSharing(false)}>
           A read-only page of this report, in your branding: the score, the next moves, the heatmaps and the competitors. No login, and it never shows what it cost or your other work. Anyone with the link can open it until you turn it off.
         </ShareLinkDialog>
       )}
-    </BrandingProvider>
+    </BrandingProvider></div>
   );
 }
