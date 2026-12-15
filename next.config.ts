@@ -1,5 +1,4 @@
 import type { NextConfig } from "next";
-import { PHASE_DEVELOPMENT_SERVER } from "next/constants";
 
 const nextConfig: NextConfig = {
   // Cache Components (cacheComponents/partialPrefetching) is off on purpose:
@@ -14,11 +13,6 @@ const nextConfig: NextConfig = {
       { source: "/share/:token", headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }, { key: "Referrer-Policy", value: "no-referrer" }, { key: "Content-Security-Policy", value: "frame-ancestors *" }] },
     ];
   },
-  // The same Tailwind loader is also needed for offline webpack builds.
-  webpack(config) {
-    config.module.rules.push({ test: /globals\.css$/, enforce: "pre", use: ["@tailwindcss/turbopack"] });
-    return config;
-  },
   turbopack: {
     rules: {
       "*.css": {
@@ -29,13 +23,9 @@ const nextConfig: NextConfig = {
   },
 };
 
+export default nextConfig;
+
 // Remote bindings (the EMAIL binding is `remote` in wrangler.jsonc) need a Cloudflare login. Without an account
 // set, `pnpm dev` runs fully local: D1 on disk, and email links printed in the terminal.
 const remoteBindings = !!(process.env.CLOUDFLARE_ACCOUNT_ID || process.env.CLOUDFLARE_API_TOKEN);
-export default async function config(phase: string) {
-  if (phase === PHASE_DEVELOPMENT_SERVER) {
-    const { initOpenNextCloudflareForDev } = await import("@opennextjs/cloudflare");
-    await initOpenNextCloudflareForDev({ remoteBindings });
-  }
-  return nextConfig;
-}
+import("@opennextjs/cloudflare").then((m) => m.initOpenNextCloudflareForDev({ remoteBindings }));

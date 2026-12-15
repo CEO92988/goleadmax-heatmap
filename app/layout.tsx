@@ -1,16 +1,11 @@
 import type { Metadata } from "next";
-import localFont from "next/font/local";
+import { Geist, Geist_Mono, Inter_Tight } from "next/font/google";
 import { ThemeProvider } from "@/components/theme-provider";
 import "./globals.css";
 
-const interTight = localFont({
-  variable: "--font-inter-tight",
-  src: [
-    { path: "../public/fonts/heatmap/InterTight-Medium.ttf", weight: "400 500" },
-    { path: "../public/fonts/heatmap/InterTight-SemiBold.ttf", weight: "600" },
-    { path: "../public/fonts/heatmap/InterTight-Bold.ttf", weight: "700" },
-  ],
-});
+const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
+const interTight = Inter_Tight({ variable: "--font-inter-tight", subsets: ["latin"] });
+const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
 
 export const metadata: Metadata = {
   title: "HeatmapSEO",
@@ -25,7 +20,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     // suppressHydrationWarning: next-themes sets data-theme before React hydrates.
-    <html lang="en" suppressHydrationWarning className={`${interTight.variable} antialiased`}>
+    <html lang="en" suppressHydrationWarning className={`${interTight.variable} ${geistSans.variable} ${geistMono.variable} antialiased`}>
       <body className="min-h-screen">
         <ThemeProvider>{children}</ThemeProvider>
       </body>
