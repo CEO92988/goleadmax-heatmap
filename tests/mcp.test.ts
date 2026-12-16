@@ -299,6 +299,9 @@ test("Calm Authority tools create, list and retrieve a report and explicitly cha
  assert.equal(report.status,"complete")
  assert.equal(report.demo,true)
  assert.equal(report.scanIds.length,1)
+ assert.equal(report.statusUrl,report.shareUrl)
+ assert.equal(report.leadToken,undefined)
+ assert.equal(report.ownerSecret,undefined)
  for(const id of [report.scanIds[0],report.leadId]){
  const links=await run("get_report_links",{id})
  for(const field of ["shareUrl","pdfUrl","pngUrl","storyUrl","ogUrl","emailPreviewUrl","gifUrl"])assert.equal(links[field],report[field])

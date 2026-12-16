@@ -8,6 +8,7 @@ import { getDb } from "@/lib/server/db";
 import { appEnv } from "@/lib/server/workspace";
 import { loadOrg, workspaceCreds, isDemo } from "@/lib/server/tenant";
 import { envOnly } from "@/tools/geogrid/providers";
+import { bookingUrl } from "@/lib/branding/qr";
 
 export async function metadataFor(path: keyof typeof copy): Promise<Metadata> {
   const canonical = siteOrigin(await headers()) + path;
@@ -55,13 +56,12 @@ export async function Marketing({ path, destination = "/free-report" }: { path: 
           {free ? (
             <>
               {state === "demo" && <p role="status">Demo mode is on. You’ll see sample rankings.</p>}
-              {state === "offline" && <p role="status">Reports are temporarily unavailable. Please try again later.</p>}
             </>
           ) : (
             cta
           )}
         </div>
-        {free ? <ReportForm /> : <MapFigure scan={exampleScan()} example />}
+        {free ? <ReportForm available={state !== "offline"} bookingHref={bookingUrl(envOnly("BOOKING_URL"))} /> : <MapFigure scan={exampleScan()} example />}
       </div>
       {answers.map(([question, answer], i) => (
         <section key={question}>

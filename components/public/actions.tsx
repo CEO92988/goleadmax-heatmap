@@ -1,14 +1,24 @@
 "use client";
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-export function Poll() {
+import { startReceiptChecks } from "./receipt-poll";
+export function Poll({ bookingHref }: { bookingHref: string }) {
   const router = useRouter();
-  useEffect(() => {
-    const timer = setInterval(() => router.refresh(), 10000);
-    return () => clearInterval(timer);
-  }, [router]);
+  const [paused, setPaused] = useState(false);
+  useEffect(() => startReceiptChecks(() => router.refresh(), () => setPaused(true)), [router]);
   return (
-    <p role="status">While we prepare your report, this page updates automatically. Use this browser to check back within 24 hours.</p>
+    <>
+      <p role="status">
+        {paused
+          ? "Automatic checks paused. You can check this page again or book a review for help."
+          : "This page checks for a report available to this browser for up to five minutes."}
+      </p>
+      <p>For a request made earlier, reopen its original tab in the same browser within 24 hours. Keep cookies enabled.</p>
+      <div className="gl-actions">
+        <button type="button" onClick={() => router.refresh()}>Check again</button>
+        <a className="gl-cta" href={bookingHref}>Book a review</a>
+      </div>
+    </>
   );
 }
 export function Copy({ value, label }: { value: string; label: string }) {

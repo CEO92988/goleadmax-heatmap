@@ -52,7 +52,7 @@ export interface Budget {
   capUsd: number | null;
   /** Billed so far this month. */
   spentUsd: number;
-  /** Queued grid points not sent to the provider yet, at the queued price. */
+  /** Queued purchases and unconfirmed dispatches, including retries, at their source/depth price. */
   pendingUsd: number;
   /** False when the ledger tables are missing (migration 0005 not applied): nothing is recorded or capped. */
   ledger: boolean;
@@ -92,8 +92,12 @@ export function leadHoldExpired(start: number, now: number) {
 const budgetSql = `SELECT (SELECT value FROM settings WHERE org_id = ?1 AND key = ?2) AS cap,
                 (SELECT value FROM settings WHERE org_id = ?1 AND key = ?4) AS ceiling,
                 (SELECT COALESCE(SUM(usd), 0) FROM spend WHERE org_id = ?1 AND at >= ?3 AND (tool <> 'lead_hold' OR at > ?7) AND (?5 = 0 OR tool NOT LIKE '%' || ?6)) AS spent,
-                (SELECT COUNT(*) FROM scan_tasks t WHERE t.org_id = ?1 AND t.state = 'todo' AND t.attempts = 0
-                   AND (?5 = 0 OR COALESCE((SELECT json_extract(s.data, '$.key') FROM scans s WHERE s.id = t.scan_id), 'own') <> 'platform')) AS waiting`;
+                (SELECT COALESCE(SUM(CASE WHEN json_extract(s.data, '$.source') = 'pack'
+                     THEN (CAST(MAX(1, COALESCE(json_extract(s.data, '$.depth'), 10)) AS INTEGER) + 9) / 10
+                     ELSE (CAST(MAX(1, COALESCE(json_extract(s.data, '$.depth'), 20)) AS INTEGER) + 99) / 100 END), 0)
+                 FROM scan_tasks t JOIN scans s ON s.id = t.scan_id AND s.org_id = t.org_id
+                 WHERE t.org_id = ?1 AND t.state IN ('todo', 'dispatching')
+                   AND (?5 = 0 OR COALESCE(json_extract(s.data, '$.key'), 'own') <> 'platform')) AS waiting`;
 const budgetArgs = (payer: Payer, now: number) =>
   [payer.id, CAP_ROW, monthStart(now), CEILING_ROW, payer.creds?.source === "own" ? 1 : 0, INCLUDED, holdCutoff(now)];
 
@@ -131,6 +135,39 @@ export async function reserveLead(db: D1, payer: Payer, id: string, usd: number,
 
 export function releaseLead(db: D1, org: string, id: string) {
   return db.prepare("DELETE FROM spend WHERE org_id=?1 AND tool='lead_hold' AND ref=?2").bind(org, id);
+}
+
+/** A durable purchase claim. Settings, remaining budget and all rows are rechecked atomically. */
+export async function reserveDispatch(db: D1, payer: Payer, points: { scan_id: string; i: number }[], now: number, includedPlatform = false): Promise<string | null> {
+  const unavailable = "The spending budget could not be verified. No new grid work was sent.";
+  if (!points.length) return unavailable;
+  try {
+    const row = await db.prepare(budgetSql).bind(...budgetArgs(payer, now))
+      .first<Limits & { spent: number; waiting: number }>();
+    if (!row) return unavailable;
+    const limits = budgetLimits(payer, row);
+    // Preserve the existing included-scan allowance policy, never an own-key bypass.
+    const capUsd = includedPlatform && payer.creds?.source === "platform" ? null : limits.capUsd;
+    const refused = capMessage({ ...limits, capUsd, plan: payer.plan, spentUsd: row.spent,
+      pendingUsd: row.waiting * USD_PER_SERP_QUEUED, ledger: true }, 0);
+    if (refused) return refused;
+    const selection = `SELECT json_extract(value, '$.scan_id'), json_extract(value, '$.i') FROM json_each(?8)`;
+    const result = await db.prepare(
+      `UPDATE scan_tasks SET state = 'dispatching', posted_at = ?9, error = ?10
+       WHERE org_id = ?1 AND state = 'todo' AND (scan_id, i) IN (${selection})
+         AND (SELECT count(*) FROM scan_tasks WHERE org_id = ?1 AND state = 'todo'
+              AND (scan_id, i) IN (${selection})) = ?15
+         AND EXISTS (SELECT 1 FROM (${budgetSql})
+              WHERE cap IS ?11 AND ceiling IS ?12
+                AND (?13 IS NULL OR spent + waiting * ?14 <= ?13 + 1e-9))`,
+    ).bind(...budgetArgs(payer, now), JSON.stringify(points), Math.floor(now / 1000),
+      "Purchase dispatch started. If no provider task is recorded, reconcile the charge before retrying.",
+      row.cap, row.ceiling, capUsd, USD_PER_SERP_QUEUED, points.length).run();
+    return result.meta?.changes === points.length ? null
+      : "The spending budget or queued grid changed before dispatch. No new work was sent.";
+  } catch {
+    return unavailable;
+  }
 }
 
 /** One query: the workspace's cap, this month's total and what it has queued. Never throws. */

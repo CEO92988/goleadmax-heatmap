@@ -20,8 +20,14 @@ export const leadTools = [
       if (!ctx.demo && !args.maxCostUsd) throw new ToolError("Set maxCostUsd for a live report.");
       const result = await createReport(ctx, args, undefined, args.maxCostUsd);
       if (!result) throw new ToolError("Daily report limit reached.");
-      const { leadToken, ...report } = result;
-      return JSON.stringify({ ...report, statusUrl: ctx.origin + "/free-report/r/" + leadToken });
+      // MCP has no submitting-browser cookie. Its active share link is the usable
+      // status page; never advertise an unreadable public receipt or its secret.
+      return JSON.stringify({
+        ...result,
+        leadToken: undefined,
+        ownerSecret: undefined,
+        statusUrl: "shareUrl" in result ? result.shareUrl : undefined,
+      });
     },
   }),
   tool({

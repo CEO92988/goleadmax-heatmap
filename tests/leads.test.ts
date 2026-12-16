@@ -43,15 +43,15 @@ test("form validation, consent, honeypot and private IP hashing", async () => {
   assert.ok(!(await ipHash(ip, "a")).includes(ip));
   assert.ok(canReadLeads("owner", false) && canReadLeads("member", true) && !canReadLeads("member", false));
 });
-test("D1 enforces email, IP and total limits independently", async () => {
+test("D1 enforces public IP and total limits independently of unverified email", async () => {
   const ctx = context();
   const make = (i: number, hash = "hash") => createReport(ctx, { ...input, email: i + "@example.test" }, hash);
   assert.ok(await make(0));
-  assert.equal((await make(0, "other"))?.status, "accepted");
+  assert.equal((await make(0, "other"))?.status, "complete");
   assert.ok(await make(1));
   assert.ok(await make(2));
   assert.equal(await make(3), null);
-  await putSetting(ctx.db, "o", "dailyCap", "3").run();
+  await putSetting(ctx.db, "o", "dailyCap", "4").run();
   assert.equal(await make(3, "new"), null);
 });
 test("demo scan, snippet, token isolation, revocation, configured grid and status synchronization", async () => {
@@ -154,10 +154,11 @@ test("public POST redirects with an independent token, hashes the IP and publish
     assert.notEqual(first.secret, other.secret);
     assert.equal(await leadReport(db, first.token), null);
     assert.equal(await leadReport(db, first.token, other.secret), null);
-    assert.equal(await leadReport(db, other.token, other.secret), null);
+    assert.ok((await leadReport(db, other.token, other.secret))?.data);
     assert.ok((await leadReport(db, first.token, first.secret))?.data);
     const stored = await db.prepare("SELECT owner_hash FROM leads").first<{ owner_hash: string }>();
     assert.equal(stored?.owner_hash, await sha256Hex(first.secret));
+    await putSetting(db, "o", "ipCap", "4").run();
     const submit = async () => {
       const req = make({ ...input, email: "second@example.test" });
       req.headers.set("accept", "application/json");
@@ -170,7 +171,7 @@ test("public POST redirects with an independent token, hashes the IP and publish
       return data.location;
     };
     assert.notEqual(await submit(), await submit());
-    assert.equal((await listLeads(db, "o", env.PUBLIC_SITE_URL)).length, 2);
+    assert.equal((await listLeads(db, "o", env.PUBLIC_SITE_URL)).length, 4);
     await putSetting(db, "o", "ipCap", "2").run();
     assert.equal((await POST(make(input))).status, 429);
     assert.equal((await POST(make({ ...input, email: "third@example.test" }))).status, 429);

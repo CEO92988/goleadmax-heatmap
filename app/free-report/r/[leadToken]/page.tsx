@@ -8,6 +8,8 @@ import { Frame, MapFigure } from "@/components/public/frame";
 import { Copy, Poll } from "@/components/public/actions";
 import { insights, leaderboard } from "@/tools/geogrid/insights";
 import type { Scan } from "@/tools/geogrid/types";
+import { envOnly } from "@/tools/geogrid/providers";
+import { SEARCH_OPERATOR_MESSAGE } from "@/lib/search-input";
 
 export const metadata = {
   title: "Your local rank report | GoLeadMax",
@@ -18,6 +20,7 @@ export const dynamic = "force-dynamic";
 export default async function Result({ params }: PageProps<"/free-report/r/[leadToken]">) {
   const { leadToken } = await params;
   const db = await getDb();
+  const reviewUrl = bookingUrl(envOnly("BOOKING_URL"));
   const secret = db && SHARE_TOKEN.test(leadToken) ? (await cookies()).get(ownerCookie(leadToken))?.value : undefined;
   const lead = db ? await leadReport(db, leadToken, secret) : null;
   if (!lead || ["running", "resolving"].includes(lead.status))
@@ -25,7 +28,7 @@ export default async function Result({ params }: PageProps<"/free-report/r/[lead
       <Frame>
         <div className="gl-status">
           <h1>Request received</h1>
-          <Poll />
+          <Poll bookingHref={reviewUrl} />
         </div>
       </Frame>
     );
@@ -39,8 +42,11 @@ export default async function Result({ params }: PageProps<"/free-report/r/[lead
               ? "We saved your request. The scan is on hold."
               : lead.status === "no_match"
                 ? "We couldn’t match that name to a Google listing."
+                : lead.status === "unsupported_query"
+                  ? SEARCH_OPERATOR_MESSAGE
                 : "This report is unavailable."}{" "}
-            <a href={bookingUrl()}>Book a review with CEO929 Business Solutions.</a>
+            {lead.status === "unsupported_query" && <><a href="/free-report">Update your request.</a>{" "}</>}
+            <a href={reviewUrl}>Book a review with CEO929 Business Solutions.</a>
           </p>
         </div>
       </Frame>
@@ -49,7 +55,7 @@ export default async function Result({ params }: PageProps<"/free-report/r/[lead
   const { headline, lines } = insights(scan),
     rivals = leaderboard(scan);
   const links = reportLinks(siteOrigin(await headers()), lead.share_token);
-  const qr = qrGraphic(bookingUrl());
+  const qr = qrGraphic(reviewUrl);
   return (
     <Frame>
       <div className="gl-hero">
@@ -98,7 +104,7 @@ export default async function Result({ params }: PageProps<"/free-report/r/[lead
         <div>
           <p>Review the gaps on your map with CEO929 Business Solutions.</p>
           <div className="gl-actions">
-            <a href={bookingUrl()} className="gl-cta">
+            <a href={reviewUrl} className="gl-cta">
               Book a review
             </a>
             <svg className="gl-qr" role="img" aria-label="Scan to book a review" viewBox={`0 0 ${qr.size} ${qr.size}`}>

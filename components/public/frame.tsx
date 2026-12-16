@@ -1,5 +1,7 @@
 import { SourceLink } from "./source-link";
 import Link from "next/link";
+import { bookingUrl } from "@/lib/branding/qr";
+import { envOnly } from "@/tools/geogrid/providers";
 import { ranksOf } from "@/tools/geogrid/grid";
 import { insights } from "@/tools/geogrid/insights";
 import type { Scan } from "@/tools/geogrid/types";
@@ -24,7 +26,7 @@ export function Frame({ children }: { children: React.ReactNode }) {
           </svg>
           GoLeadMax
         </Link>
-        <a href="https://ceo929.com/booking">Book a review</a>
+        <a href={bookingUrl(envOnly("BOOKING_URL"))}>Book a review</a>
       </header>
       <main>{children}</main>
       <footer>

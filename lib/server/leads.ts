@@ -13,6 +13,7 @@ import { reportSettings } from "./report-settings";
 import { queuedScan } from "./scheduler";
 import { chargeStatement, LOOKUP_TOOL, lookupUsd, leadHoldExpired, monthKey, releaseLead, reserveLead } from "./spend";
 import { claimScan, returnAllowance } from "./tenant";
+import { hasPaidBusinessSearchOperator, hasPaidSearchOperator, SEARCH_OPERATOR_MESSAGE } from "../search-input";
 
 export async function ipHash(ip: string, salt: string) {
   if (!salt) throw Error("Missing hash key");
@@ -23,9 +24,15 @@ export async function ipHash(ip: string, salt: string) {
 export const canReadLeads = (role: string, admin: boolean) => role === "owner" || role === "admin" || admin;
 
 export const ownerCookie = (token: string) => `__Secure-lead-${token}`;
+export const RECEIPT_TTL_SECONDS = 24 * 60 * 60;
 
 // The public token never appears in workspace listings or in the reversible share URL.
 export async function createReport(ctx: AgentCtx, input: ReportInput, hash?: string, maxCostUsd?: number) {
+  // Keep the guard here as well as in request schemas: direct callers and short
+  // link destinations must not reach an unpriced, premium operator search.
+  if (hasPaidBusinessSearchOperator(input.business) || [input.keyword, input.city, input.state ?? ""].some(hasPaidSearchOperator)) {
+    throw new Error(SEARCH_OPERATOR_MESSAGE);
+  }
   const { db, org, demo, payer } = ctx;
   const { dailyCap, ipCap, gridSize: size } = await reportSettings(db, org);
   const now = Date.now(),
@@ -36,13 +43,15 @@ export async function createReport(ctx: AgentCtx, input: ReportInput, hash?: str
   const ownerSecret = publicForm ? newShareToken() : undefined;
   const utm = publicForm ? input : null;
   // Count and insert in one SQLite statement so concurrent requests cannot share the final slot.
+  // A public email is unverified contact data, not an ownership or deduplication key.
+  // Branching on it makes the receipt an oracle for previous submissions.
   const result = await db
     .prepare(
       `INSERT INTO leads(id,org_id,created_at,lead_token,name,business,email,phone,city,state,keyword,source,ip_hash,consent,status,utm_source,utm_medium,utm_campaign,utm_term,utm_content,owner_hash)
  SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,'resolving',?15,?16,?17,?18,?19,?23
  WHERE (SELECT count(*) FROM leads WHERE org_id=?2 AND created_at>=?20) < ?21
  AND (?13 IS NULL OR (SELECT count(*) FROM leads WHERE org_id=?2 AND created_at>=?20 AND ip_hash=?13) < ?22)
- AND (?7 IS NULL OR NOT EXISTS(SELECT 1 FROM leads WHERE org_id=?2 AND created_at>=?20 AND email=?7))`,
+ AND (?24=1 OR ?7 IS NULL OR NOT EXISTS(SELECT 1 FROM leads WHERE org_id=?2 AND created_at>=?20 AND email=?7))`,
     )
     .bind(
       id,
@@ -68,18 +77,11 @@ export async function createReport(ctx: AgentCtx, input: ReportInput, hash?: str
       dailyCap,
       ipCap,
       ownerSecret ? await sha256Hex(ownerSecret) : null,
+      Number(publicForm),
     )
     .run();
   const base = { leadId: id, leadToken, ownerSecret, demo };
-  if (!result.meta?.changes) {
-    if (!publicForm) return null;
-    // Only reveal IP and workspace limits. A duplicate gets a fresh, unbound receipt.
-    const limited = await db.prepare(
-      `SELECT count(*) FROM leads WHERE org_id=?1 AND created_at>=?2
-       HAVING count(*)>=?3 OR count(*) FILTER (WHERE ip_hash=?4)>=?5`,
-    ).bind(org, created.slice(0, 10), dailyCap, hash ?? null, ipCap).first();
-    return limited ? null : { ...base, status: "accepted", scanIds: [] as string[] };
-  }
+  if (!result.meta?.changes) return null;
   console.info("[notification-intent]", { leadId: id, source: publicForm ? "public" : "mcp" });
   let reserved = false, billed = 0;
   function settlement() {
@@ -88,12 +90,12 @@ export async function createReport(ctx: AgentCtx, input: ReportInput, hash?: str
       ...(billed ? [chargeStatement(db, org, LOOKUP_TOOL, monthKey(now), billed, now)] : []),
     ];
   }
-  async function stop(status: string) {
+  async function stop(status: string, error?: string) {
     await db.batch([
       ...settlement(),
       db.prepare("UPDATE leads SET status=?1 WHERE id=?2 AND org_id=?3").bind(status, id, org),
     ]);
-    return { ...base, status, scanIds: [] as string[] };
+    return { ...base, status, scanIds: [] as string[], ...(error ? { error } : {}) };
   }
   try {
     let query = input.business;
@@ -108,6 +110,7 @@ export async function createReport(ctx: AgentCtx, input: ReportInput, hash?: str
       if (!reserved) return stop("pending_budget");
       if (short) query = await mapsQuery(query);
     }
+    if (hasPaidBusinessSearchOperator(query)) return stop("unsupported_query", SEARCH_OPERATOR_MESSAGE);
     const [business] = await getProvider(ctx.creds).searchBusinesses(query, undefined, usd => { billed += usd; });
     if (!business) return stop("no_match");
     const units = scanUnits(size * size);
@@ -161,9 +164,10 @@ export async function leadReport(db: D1, token: string, ownerSecret?: string) {
   return db
     .prepare(
       `SELECT l.status,s.share_token,s.data FROM leads l LEFT JOIN scans s
- ON l.org_id=s.org_id AND s.id=l.scan_run_id AND s.share_token=l.share_token WHERE l.lead_token=?1 AND l.owner_hash=?2`,
+ ON l.org_id=s.org_id AND s.id=l.scan_run_id AND s.share_token=l.share_token
+ WHERE l.lead_token=?1 AND l.owner_hash=?2 AND l.created_at>?3`,
     )
-    .bind(token, await sha256Hex(ownerSecret))
+    .bind(token, await sha256Hex(ownerSecret), new Date(Date.now() - RECEIPT_TTL_SECONDS * 1000).toISOString())
     .first<{ status: string; share_token: string | null; data: string | null }>();
 }
 export async function listLeads(db: D1, org: string, origin: string, limit = 100, offset = 0) {
