@@ -308,7 +308,33 @@ const removeDomainTool = tool({
   },
 });
 
-export const clientTools: McpTool[] = [listClientsTool, getClientTool, addClientTool, updateClientTool, getPortalTool, updatePortalTool];
+// Free, tenant-scoped export for portfolio reporting. No portal, contact, or point data.
+const coverageTool = tool({
+  name: "client_coverage_summary",
+  title: "Client coverage summary",
+  description: "Read the newest completed non-demo scan for each requested keyword. No scans are started.",
+  shape: { id: z.string().min(1).max(300), keywords: z.array(z.string().min(1).max(150)).min(1).max(20) },
+  handler: async (args, ctx) => {
+    const c = await clientsOrThrow(() => getClient(ctx.db, ctx.org, args.id));
+    if (!c || c.id !== args.id) throw new ToolError("Unknown client");
+    const { results } = await ctx.db.prepare("SELECT summary FROM scans WHERE business_key = ?1 AND org_id = ?2 ORDER BY created_at DESC LIMIT 200")
+      .bind(c.id, ctx.org).all<{summary:string}>();
+    const wanted = new Set(args.keywords.map(k=>k.trim().toLowerCase()));
+    const coverage = [];
+    for (const row of results) {
+      const scan = fromSummary(JSON.parse(row.summary) as ScanSummary);
+      const keyword = scan.keyword.trim().toLowerCase();
+      if (!wanted.has(keyword) || scan.business.id !== c.id || scan.status !== "complete" || scan.provider === "mock" || ctx.demo) continue;
+      const m = scanMetrics(scan);
+      if (!m.n) continue;
+      coverage.push({keyword, date:day(scan.createdAt), points:m.n, top3Percent: Math.round(100*m.solv), averageRank:m.avgRank});
+      wanted.delete(keyword);
+    }
+    return JSON.stringify({version:1,id:c.id,demo:ctx.demo,coverage});
+  }
+});
+
+export const clientTools: McpTool[] = [coverageTool, listClientsTool, getClientTool, addClientTool, updateClientTool, getPortalTool, updatePortalTool];
 
 /** The agency's own portal domain. Offered only where custom portal domains are set up, since elsewhere set_portal_domain could only refuse. */
 export const portalDomainTools: McpTool[] = [getDomainTool, setDomainTool, removeDomainTool];
