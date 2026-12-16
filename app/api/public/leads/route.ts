@@ -1,7 +1,7 @@
 import { leadInput } from "@/lib/lead-input";
 import { getDb, json } from "@/lib/server/db";
 import { crossSite } from "@/lib/server/app-settings";
-import { createReport, ipHash, ownerCookie } from "@/lib/server/leads";
+import { createReport, ipHash, ownerCookie, RECEIPT_TTL_SECONDS } from "@/lib/server/leads";
 import { appEnv } from "@/lib/server/workspace";
 import { loadOrg, workspaceCreds, isDemo } from "@/lib/server/tenant";
 import { envOnly } from "@/tools/geogrid/providers";
@@ -65,7 +65,7 @@ export async function POST(req: Request) {
       ? json({ location }, 201)
       : new Response(null, { status: 303, headers: { Location: location, "Cache-Control": "no-store" } });
     response.headers.set("Set-Cookie",
-      `${ownerCookie(result.leadToken)}=${result.ownerSecret}; Path=/free-report; Max-Age=86400; HttpOnly; Secure; SameSite=Lax`);
+      `${ownerCookie(result.leadToken)}=${result.ownerSecret}; Path=/free-report; Max-Age=${RECEIPT_TTL_SECONDS}; HttpOnly; Secure; SameSite=Lax`);
     return response;
   } catch {
     return unavailable();

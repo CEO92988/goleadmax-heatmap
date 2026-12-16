@@ -59,6 +59,7 @@
  * marked failed for that reason (lib/server/spend.ts).
  */
 import { activePoints, depthFor, estimateCost } from "../../tools/geogrid/grid";
+import { hasPaidSearchOperator } from "../search-input";
 import { createDataForSeoQueue, MAX_TASKS_PER_POST, type QueuedResult, type RankQueue } from "../../tools/geogrid/providers/dataforseo";
 import { mockRank } from "../../tools/geogrid/providers/mock";
 import { failedResults, finishScan, mergeResults, newScan, parseSources, scanOrder, sourceOf } from "../../tools/geogrid/scan";
@@ -66,7 +67,7 @@ import { nextRunAfter } from "../../tools/geogrid/schedule";
 import type { Business, Device, GridSpec, PointRanking, RepeatRule, Scan, ScanSource, Schedule } from "../../tools/geogrid/types";
 import { scanUpsert, type D1, type D1Statement } from "./d1";
 import { can, scanUnits, type Allowance, type Plan } from "./entitlements";
-import { capMessage, chargeManyStatement, readBudget, scanTool, type Budget } from "./spend";
+import { capMessage, chargeManyStatement, readBudget, reserveDispatch, scanTool, type Budget } from "./spend";
 import { claimScan, loadOrg, returnAllowance, workspaceCreds, type ProviderEnv, type ScanKey, type ScanKeys } from "./tenant";
 
 export interface SchedulerEnv extends ProviderEnv {
@@ -116,7 +117,8 @@ interface TaskRow {
   i: number;
   lat: number;
   lng: number;
-  state: "todo" | "posted" | "failed";
+  /** dispatching: a purchase may have happened; never repost without manual reconciliation. */
+  state: "todo" | "dispatching" | "posted" | "failed";
   task_id: string | null;
   attempts: number;
   tries: number;
@@ -188,14 +190,15 @@ export async function runScheduler(env: SchedulerEnv, now = Date.now(), testQueu
   const spend = (n = 1) => void (report.subrequests += n);
 
   // One cheap query decides whether there is anything to do. Most ticks end here.
-  let todo: { due: number; tasks: number; stuck: number } | null;
+  let todo: { due: number; tasks: number; stuck: number; unconfirmed: number } | null;
   try {
     spend();
     todo = await db
       .prepare(
         `SELECT (SELECT COUNT(*) FROM schedules WHERE active = 1 AND next_run_at <= ?1) AS due,
                 (SELECT COUNT(*) FROM scan_tasks) AS tasks,
-                (SELECT COUNT(*) FROM scans WHERE status = 'running' AND json_extract(data, '$.queued') = 1 AND id NOT IN (SELECT scan_id FROM scan_tasks)) AS stuck`,
+                (SELECT COUNT(*) FROM scans WHERE status = 'running' AND json_extract(data, '$.queued') = 1 AND id NOT IN (SELECT scan_id FROM scan_tasks)) AS stuck,
+                (SELECT COUNT(*) FROM scan_tasks WHERE state = 'dispatching') AS unconfirmed`,
       )
       .bind(nowS)
       .first();
@@ -207,6 +210,7 @@ export async function runScheduler(env: SchedulerEnv, now = Date.now(), testQueu
   spend();
   const lease = await db.prepare("UPDATE scheduler_lock SET until = ?1 WHERE id = 1 AND until < ?2").bind(nowS + LEASE_S, nowS).run();
   if (!lease.meta?.changes) return { ...report, skipped: "another tick is running" };
+  if (todo.unconfirmed) report.errors.push(`${todo.unconfirmed} grid purchases need manual reconciliation. Their budget remains reserved and they will not be automatically reposted.`);
 
   /** One workspace's keys and budget, read once a tick. */
   interface Org {
@@ -349,8 +353,8 @@ export async function runScheduler(env: SchedulerEnv, now = Date.now(), testQueu
    * key any more (removed after the scan was queued) has its points failed.
    */
   async function postTodo() {
-    // A call, the write that records it and its line in the spend ledger: 3 each, after 1 for the read.
-    const calls = Math.min(20, Math.floor((left() - 1) / 3));
+    // A fresh budget read, durable dispatch, post, task+ledger writes, and possibly a cost marker.
+    const calls = Math.min(20, Math.floor((left() - 2) / 6));
     if (calls < 1) return;
     spend();
     const { results } = await db!
@@ -362,13 +366,25 @@ export async function runScheduler(env: SchedulerEnv, now = Date.now(), testQueu
       .bind(calls * MAX_TASKS_PER_POST)
       .all<TaskRow & { keyword: string; depth: number; zoom: number; source: string; device: string; key: string | null }>();
     if (!results.length) return;
+    // Earlier releases could queue keywords whose search operators incur a surcharge.
+    // Refuse those purchases before dispatch; already-paid tasks remain collectible.
+    const unsupported = results.filter((t) => hasPaidSearchOperator(t.keyword));
+    if (unsupported.length) {
+      const error = "Search operators are not supported by this report budget. No new grid work was sent for this keyword.";
+      report.errors.push(`task_post: ${error}`);
+      spend();
+      await writeTasks(unsupported.map((t) => ({ scan_id: t.scan_id, i: t.i, state: "failed", task_id: null,
+        attempts: t.attempts, tries: t.tries, cost: 0, error })), "todo").run();
+    }
+    const pending = results.filter((t) => !hasPaidSearchOperator(t.keyword));
+    if (!pending.length) return;
 
     // One call holds one workspace's points for one key and one source: Maps and Local Pack are separate endpoints.
     const chunks: { org: string; key: string | null; source: ScanSource; rows: typeof results }[] = [];
-    for (const org of [...new Set(results.map((t) => t.org_id))]) {
-      for (const key of [...new Set(results.filter((t) => t.org_id === org).map((t) => t.key ?? null))]) {
+    for (const org of [...new Set(pending.map((t) => t.org_id))]) {
+      for (const key of [...new Set(pending.filter((t) => t.org_id === org).map((t) => t.key ?? null))]) {
         for (const source of ["maps", "pack"] as const) {
-          const rows = results.filter((t) => t.org_id === org && (t.key ?? null) === key && sourceOf({ source: t.source as ScanSource }) === source);
+          const rows = pending.filter((t) => t.org_id === org && (t.key ?? null) === key && sourceOf({ source: t.source as ScanSource }) === source);
           for (let at = 0; at < rows.length; at += MAX_TASKS_PER_POST) chunks.push({ org, key, source, rows: rows.slice(at, at + MAX_TASKS_PER_POST) });
         }
       }
@@ -377,16 +393,33 @@ export async function runScheduler(env: SchedulerEnv, now = Date.now(), testQueu
     const broken = new Set<string>();
     for (let c = 0; c < chunks.length && c < calls && Date.now() < deadline; c++) {
       const { org: orgId, key, source, rows: chunk } = chunks[c];
-      if (broken.has(`${orgId}|${key}`) || left() < 4) continue;
+      if (broken.has(`${orgId}|${key}`) || left() < (orgs.has(orgId) ? 6 : 9)) continue;
       const org = await orgOf(orgId);
       const lane = laneOf(org, key);
       const changes: Partial<TaskRow>[] = [];
       const billed = new Map<string, number>();
+      const estimated = new Set<string>();
       if (!lane) {
         const error = "This workspace has no DataForSEO key, so the point wasn't sent";
         for (const t of chunk) changes.push({ scan_id: t.scan_id, i: t.i, state: "failed", task_id: null, attempts: t.attempts, tries: t.tries, cost: 0, error });
         spend();
         await writeTasks(changes).run();
+        continue;
+      }
+      const postKey = (key ?? org.fallback) as ScanKey;
+      // Todo and dispatching rows reserve every purchase, including a retry, until
+      // their charge and state are settled together below. A concurrent public lead
+      // sees the same reservation while this post is in flight.
+      // The durable claim checks both settings and remaining budget in its UPDATE,
+      // so a cap reduction before dispatch cannot slip between a read and the write.
+      spend(2);
+      const refusal = await reserveDispatch(db!, { id: orgId, plan: org.plan, creds: { source: postKey } },
+        chunk.map(({ scan_id, i }) => ({ scan_id, i })), now, postKey === "platform" && !!org.keys.own);
+      if (refusal) {
+        report.errors.push(`task_post: ${refusal}`);
+        for (const t of chunk) changes.push({ scan_id: t.scan_id, i: t.i, state: "failed", task_id: null, attempts: t.attempts, tries: t.tries, cost: 0, error: refusal });
+        spend();
+        await writeTasks(changes, "todo").run();
         continue;
       }
       const q = lane.queue;
@@ -396,39 +429,52 @@ export async function runScheduler(env: SchedulerEnv, now = Date.now(), testQueu
         chunk.forEach((t, n) => {
           const p = posted[n];
           const attempts = t.attempts + 1;
-          if (p.cost) billed.set(t.scan_id, (billed.get(t.scan_id) ?? 0) + p.cost);
-          if (p.id) {
+          const knownCost = typeof p?.cost === "number" && Number.isFinite(p.cost) && p.cost >= 0;
+          const cost = knownCost ? p.cost! : estimateCost(1, 1, t.depth, "queued", source).usd;
+          if (cost) billed.set(t.scan_id, (billed.get(t.scan_id) ?? 0) + cost);
+          if (!knownCost) estimated.add(t.scan_id);
+          if (p?.id) {
             report.posted++;
-            changes.push({ scan_id: t.scan_id, i: t.i, state: "posted", task_id: p.id, attempts, tries: 0, cost: p.cost ?? 0, error: null, posted_at: nowS });
-          } else changes.push({ scan_id: t.scan_id, i: t.i, state: attempts >= MAX_ATTEMPTS ? "failed" : "todo", task_id: null, attempts, tries: 0, cost: p.cost ?? 0, error: p.error ?? "DataForSEO refused the task" });
+            changes.push({ scan_id: t.scan_id, i: t.i, state: "posted", task_id: p.id, attempts, tries: 0, cost, error: null, posted_at: nowS });
+          } else changes.push({ scan_id: t.scan_id, i: t.i, state: !knownCost || attempts >= MAX_ATTEMPTS ? "failed" : "todo", task_id: null, attempts, tries: 0, cost,
+            error: !knownCost ? "The provider did not confirm this purchase. Its estimated cost is reserved; review it before retrying." : p?.error ?? "DataForSEO refused the task" });
         });
       } catch (e) {
-        // The whole call failed (network, login, balance). Nothing was billed; try again next tick, a few times.
-        const error = message(e);
+        // A lost response cannot prove that the provider rejected the purchase.
+        // Keep its estimated cost and stop automatic resubmission to avoid paying twice.
+        const error = `${message(e)}. The purchase could not be confirmed; its estimated cost is reserved. Review before retrying.`;
         report.errors.push(`task_post: ${error}`);
         broken.add(`${orgId}|${key}`);
-        for (const t of chunk) changes.push({ scan_id: t.scan_id, i: t.i, state: t.tries + 1 >= MAX_TRIES ? "failed" : "todo", task_id: null, attempts: t.attempts, tries: t.tries + 1, cost: 0, error });
+        changes.length = 0;
+        billed.clear();
+        for (const t of chunk) {
+          const cost = estimateCost(1, 1, t.depth, "queued", source).usd;
+          billed.set(t.scan_id, (billed.get(t.scan_id) ?? 0) + cost);
+          estimated.add(t.scan_id);
+          changes.push({ scan_id: t.scan_id, i: t.i, state: "failed", task_id: null, attempts: t.attempts + 1, tries: t.tries + 1, cost, error });
+        }
       }
       // The task ids and what they cost go in together: a post is never recorded without its charge.
       const statements = [writeTasks(changes)];
       // Included scans on our key are recorded apart ("geogrid:ours"), so they never count toward the workspace's own cap.
-      if (org.money.ledger && billed.size) statements.push(chargeManyStatement(db!, orgId, scanTool((key ?? org.fallback) as ScanKey), [...billed].map(([ref, usd]) => ({ ref, usd })), now));
+      if (billed.size) statements.push(chargeManyStatement(db!, orgId, scanTool(postKey), [...billed].map(([ref, usd]) => ({ ref, usd })), now));
+      if (estimated.size) statements.push(db!.prepare("UPDATE scans SET data = json_set(data, '$.costSource', 'estimate') WHERE org_id = ?1 AND id IN (SELECT value FROM json_each(?2))").bind(orgId, JSON.stringify([...estimated])));
       spend(statements.length);
       await db!.batch(statements);
     }
   }
 
   /** One statement updates any number of task rows. `cost` is added to what the row already has. */
-  function writeTasks(changes: Partial<TaskRow>[]) {
+  function writeTasks(changes: Partial<TaskRow>[], expectedState?: TaskRow["state"]) {
     const field = (name: string) => `json_extract(value, '$.${name}') AS ${name}`;
     return db!
       .prepare(
         `UPDATE scan_tasks SET state = j.state, task_id = j.task_id, attempts = j.attempts, tries = j.tries, error = j.error,
                 cost = scan_tasks.cost + j.cost, posted_at = COALESCE(j.posted_at, scan_tasks.posted_at)
          FROM (SELECT ${["scan_id", "i", "state", "task_id", "attempts", "tries", "error", "cost", "posted_at"].map(field).join(", ")} FROM json_each(?1)) AS j
-         WHERE scan_tasks.scan_id = j.scan_id AND scan_tasks.i = j.i`,
+         WHERE scan_tasks.scan_id = j.scan_id AND scan_tasks.i = j.i AND (?2 IS NULL OR scan_tasks.state = ?2)`,
       )
-      .bind(JSON.stringify(changes));
+      .bind(JSON.stringify(changes), expectedState ?? null);
   }
 
   /** Fetch finished tasks and fold them into their scans. Closes a scan when its last point is in. */

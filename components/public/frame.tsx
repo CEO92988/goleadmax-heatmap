@@ -1,5 +1,8 @@
+import { mapBreakdown } from "./coverage";
 import { SourceLink } from "./source-link";
 import Link from "next/link";
+import { bookingUrl } from "@/lib/branding/qr";
+import { envOnly } from "@/tools/geogrid/providers";
 import { ranksOf } from "@/tools/geogrid/grid";
 import { insights } from "@/tools/geogrid/insights";
 import type { Scan } from "@/tools/geogrid/types";
@@ -24,7 +27,7 @@ export function Frame({ children }: { children: React.ReactNode }) {
           </svg>
           GoLeadMax
         </Link>
-        <a href="https://ceo929.com/booking">Book a review</a>
+        <a href={bookingUrl(envOnly("BOOKING_URL"))}>Book a review</a>
       </header>
       <main>{children}</main>
       <footer>
@@ -38,6 +41,7 @@ export function Frame({ children }: { children: React.ReactNode }) {
 export function MapFigure({ scan, example = false }: { scan: Scan; example?: boolean }) {
   const ranks = ranksOf(scan, scan.targetIdx),
     size = scan.grid.size,
+    summary = mapBreakdown(ranks, size),
     step = 420 / size,
     r = step * 0.324;
   return (
@@ -78,13 +82,24 @@ export function MapFigure({ scan, example = false }: { scan: Scan; example?: boo
         })}
       </svg>
       <div className="gl-legend">
-        {["Top 3", "4–10", "11–20", "Not found"].map((label, i) => (
+        {["Top 3", "4–10", "11+", "Not found"].map((label, i) => (
           <span key={label}>
             <i style={{ background: ["#2bff6b", "#f0c52b", "#ff7a45", "transparent"][i] }} />
             {label}
           </span>
         ))}
       </div>
+      {!example && (
+        <div style={{ padding: "1rem", lineHeight: 1.6 }}>
+          <strong>Where to look first</strong>
+          <p>{summary.checked} locations checked · {summary.skipped} unavailable</p>
+          <p>Top three: {summary.top} · Positions 4–10: {summary.near} · Below tenth: {summary.deep} · Not found: {summary.absent}</p>
+          {summary.peak > 0 && !summary.skipped && (
+            <p>Check these areas first — {summary.areas.join(", ")}. Each has {summary.peak} {summary.peak === 1 ? "point" : "points"} in positions 4–10. Directions refer to the map center. Counts do not measure search volume.</p>
+          )}
+          <p>{summary.next}</p>
+        </div>
+      )}
       {example && <p>{insights(scan).headline}</p>}
     </figure>
   );

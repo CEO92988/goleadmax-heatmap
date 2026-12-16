@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import { bookingUrl } from "@/lib/branding/qr";
 const fields = [
   ["name", "Your name", "name", "text"],
   ["business", "Business name on Google", "organization", "text"],
@@ -9,16 +10,25 @@ const fields = [
   ["state", "State", "address-level1", "text"],
   ["keyword", "What would a customer search for?", "off", "text"],
 ];
-export function ReportForm() {
+export function ReportForm({ available = true, bookingHref = bookingUrl() }: { available?: boolean; bookingHref?: string }) {
   const [keyword, choose] = useState(""),
     [busy, wait] = useState(false),
     [error, say] = useState(""),
     [errors, mark] = useState<Record<string, string[]>>({});
+  if (!available) return (
+    <div id="request" className="gl-form">
+      <div style={{ gridColumn: "1 / -1" }}>
+        <p role="status">Reports are temporarily unavailable. Please try again later or book a review with our team.</p>
+        <a className="gl-cta" href={bookingHref}>Book a review</a>
+      </div>
+    </div>
+  );
   return (
     <form
       id="request"
       method="post" action="/api/public/leads"
       className="gl-form"
+      aria-busy={busy}
       noValidate
       onSubmit={async (e) => {
         e.preventDefault();
@@ -83,6 +93,9 @@ export function ReportForm() {
         <input type="checkbox" required name="consent" value="yes" /> I agree that CEO929 Business Solutions can store my details to prepare this
         report. No email or SMS will be sent.{errors.consent && <small>{errors.consent[0]}</small>}
       </label>
+      <p style={{ fontSize: 14, margin: 0 }}>
+        Your contact fields are not included in the shared report. Anyone with its share link can view the business rankings.
+      </p>
       {error && <small role="alert">{error}</small>}
       <button className="gl-cta" disabled={busy}>
         {busy ? "Finding your business…" : "Get my free report"}
