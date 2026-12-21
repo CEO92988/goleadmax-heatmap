@@ -86,108 +86,76 @@ import { GET as sitemap } from "../app/sitemap.xml/route";
 import { GET as robotsFile } from "../app/robots.txt/route";
 import { GET as llms } from "../app/llms.txt/route";
 import { setIndexing } from "../lib/server/indexing";
-test("public POST redirects with an independent token, hashes the IP and publishes only opted-in share paths", async () => {
-  const db = memoryDb(),
-    key = Symbol.for("__cloudflare-context__");
+import { POST as verify } from "../app/api/public/verify-report/route";
+import { claimVerification, requestVerification, verificationConfig, VERIFY_TTL } from "../lib/server/report-verification";
+test("public requests verify email before creating a report and keep receipts private", async () => {
+  const db = memoryDb(), key = Symbol.for("__cloudflare-context__");
   db.raw.exec("INSERT INTO organization(id,name,slug,createdAt) VALUES('o','o','o',1)");
+  const messages: { to: string[]; text: string }[] = [];
   const env = {
-    DB: db,
-    LEAD_WORKSPACE_ID: "o",
-    HEATMAPSEO_PROVIDER: "mock",
-    HEATMAPSEO_SECRET: crypto.randomUUID(),
-    PUBLIC_SITE_URL: "https://site.example",
+    DB: db, LEAD_WORKSPACE_ID: "o", HEATMAPSEO_PROVIDER: "mock",
+    HEATMAPSEO_SECRET: crypto.randomUUID(), PUBLIC_SITE_URL: "https://site.example",
+    EMAIL_FROM: "CEO929 <reports@site.example>",
+    EMAIL: { async send(message: { to: string[]; text: string }) { messages.push(message); return { messageId: "test" }; } },
   };
   const previous = process.env;
-  process.env = {
-    ...previous,
-    HEATMAPSEO_PROVIDER: "mock",
-    LEAD_WORKSPACE_ID: "o",
-    PUBLIC_SITE_URL: env.PUBLIC_SITE_URL,
-    HEATMAPSEO_SECRET: env.HEATMAPSEO_SECRET,
-  };
+  process.env = { ...previous, HEATMAPSEO_PROVIDER: "mock", LEAD_WORKSPACE_ID: "o",
+    PUBLIC_SITE_URL: env.PUBLIC_SITE_URL, HEATMAPSEO_SECRET: env.HEATMAPSEO_SECRET, EMAIL_FROM: env.EMAIL_FROM };
   Reflect.set(globalThis, key, { env });
   try {
     const make = (data: object, origin = "https://test.example") =>
       new Request("https://test.example/api/public/leads", {
-        method: "POST",
-        headers: { "content-type": "application/json", "cf-connecting-ip": "192.0.2.2", origin },
+        method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": "192.0.2.2", origin, accept: "application/json" },
         body: JSON.stringify(data),
       });
+    const confirm = (token: string, origin = "https://test.example") =>
+      new Request("https://test.example/api/public/verify-report", { method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded", origin }, body: new URLSearchParams({ token }) });
+    const tokenFrom = (i: number) => new URL(messages[i].text.match(/https:\/\/[^\s]+\/verify-report\?token=[\w-]+/)![0]).searchParams.get("token")!;
     assert.equal((await POST(make(input, "https://other.example"))).status, 403);
     assert.equal((await POST(make({ ...input, website: "spam" }))).status, 400);
-    db.raw.exec(`INSERT INTO user(id,name,email,emailVerified,createdAt,updatedAt) VALUES('u','u','admin@example.test',1,1,1);
-      INSERT INTO member VALUES('m','o','u','owner',1)`);
-    process.env.ADMIN_EMAILS = "admin@example.test";
-    delete process.env.LEAD_WORKSPACE_ID;
-    env.LEAD_WORKSPACE_ID = "";
-    const offline = await POST(make(input));
-    assert.equal(offline.status, 503);
-    assert.match(await offline.text(), /not accepting requests right now/);
-    assert.equal(await db.prepare("SELECT 1 FROM leads").first(), null);
-    env.LEAD_WORKSPACE_ID = process.env.LEAD_WORKSPACE_ID = "o";
-    const salt = env.HEATMAPSEO_SECRET;
-    delete process.env.HEATMAPSEO_SECRET;
-    delete process.env.OPENLOCAL_SECRET;
-    env.HEATMAPSEO_SECRET = "";
-    const missing = await POST(make(input));
-    assert.equal(missing.status, 503);
-    assert.deepEqual(await missing.json(), { error: "We’re not accepting requests right now." });
-    assert.equal(await db.prepare("SELECT 1 FROM leads").first(), null);
-    env.HEATMAPSEO_SECRET = salt;
     const response = await POST(make(input));
-    assert.equal(response.status, 303);
-    assert.match(response.headers.get("location")!, /^\/free-report\/r\/[\w-]{32}$/);
-    const repeat = await POST(make(input));
-    assert.equal(repeat.status, 303);
-    const receipt = repeat.headers.get("location")!;
-    assert.match(receipt, /^\/free-report\/r\/[\w-]{32}$/);
-    assert.notEqual(receipt, response.headers.get("location"));
-    function owner(res: Response, location: string) {
-      const token = location.split("/").pop()!;
-      const cookie = res.headers.get("set-cookie")!;
-      const match = cookie.match(/^__Secure-lead-([\w-]{32})=([\w-]{32}); Path=\/free-report; Max-Age=86400; HttpOnly; Secure; SameSite=Lax$/);
-      assert.equal(match?.[1], token);
-      return { token, secret: match![2] };
-    }
-    const first = owner(response, response.headers.get("location")!);
-    const other = owner(repeat, receipt);
-    assert.notEqual(first.secret, other.secret);
-    assert.equal(await leadReport(db, first.token), null);
-    assert.equal(await leadReport(db, first.token, other.secret), null);
-    assert.ok((await leadReport(db, other.token, other.secret))?.data);
-    assert.ok((await leadReport(db, first.token, first.secret))?.data);
-    const stored = await db.prepare("SELECT owner_hash FROM leads").first<{ owner_hash: string }>();
-    assert.equal(stored?.owner_hash, await sha256Hex(first.secret));
-    await putSetting(db, "o", "ipCap", "4").run();
-    const submit = async () => {
-      const req = make({ ...input, email: "second@example.test" });
-      req.headers.set("accept", "application/json");
-      const result = await POST(req);
-      assert.equal(result.status, 201);
-      const data = await result.json();
-      assert.deepEqual(Object.keys(data), ["location"]);
-      assert.match(data.location, /^\/free-report\/r\/[\w-]{32}$/);
-      owner(result, data.location);
-      return data.location;
-    };
-    assert.notEqual(await submit(), await submit());
-    assert.equal((await listLeads(db, "o", env.PUBLIC_SITE_URL)).length, 4);
-    await putSetting(db, "o", "ipCap", "2").run();
-    assert.equal((await POST(make(input))).status, 429);
-    assert.equal((await POST(make({ ...input, email: "third@example.test" }))).status, 429);
-    const row = await db
-      .prepare("SELECT * FROM leads")
-      .first<{ lead_token: string; share_token: string; ip_hash: string; utm_source: string; consent: number }>();
-    assert.equal(row?.ip_hash, await ipHash("192.0.2.2", env.HEATMAPSEO_SECRET));
-    assert.equal(row?.utm_source, "test");
-    assert.equal(row?.consent, 1);
-    assert.notEqual(row?.share_token, row?.lead_token);
+    assert.equal(response.status, 202);
+    assert.deepEqual(await response.json(), { location: "/verify-report?sent=1" });
+    assert.equal(response.headers.get("set-cookie"), null);
+    assert.equal(messages.length, 1);
+    assert.deepEqual(messages[0].to, ["test@example.com"]);
+    assert.equal(await db.prepare("SELECT 1 FROM leads").first(), null);
+    assert.equal(await db.prepare("SELECT 1 FROM scans").first(), null);
+    const token = tokenFrom(0);
+    const pending = await db.prepare("SELECT * FROM report_verifications").first<{ token_hash: string; payload: string }>();
+    assert.equal(pending?.token_hash, await sha256Hex(token));
+    assert.ok(!pending?.payload.includes(input.email));
+    assert.equal(await claimVerification(db, "another", token, env.HEATMAPSEO_SECRET), null);
+    assert.equal((await verify(confirm(token, "https://other.example"))).status, 403);
+    const confirmed = await verify(confirm(token));
+    const location = confirmed.headers.get("location")!;
+    assert.match(location, /^\/free-report\/r\/[\w-]{32}$/);
+    const cookie = confirmed.headers.get("set-cookie")!;
+    const match = cookie.match(/^__Secure-lead-([\w-]{32})=([\w-]{32}); Path=\/free-report; Max-Age=86400; HttpOnly; Secure; SameSite=Lax$/)!;
+    assert.equal(match[1], location.split("/").pop());
+    assert.ok((await leadReport(db, match[1], match[2]))?.data);
+    assert.equal(await leadReport(db, match[1]), null);
+    assert.equal((await verify(confirm(token))).headers.get("location"), "/verify-report?error=invalid");
+    const lead = await db.prepare("SELECT * FROM leads").first<{ email_verified_at: string; business_review_status: string; ip_hash: string; utm_source: string; share_token: string }>();
+    assert.ok(lead?.email_verified_at);
+    assert.equal(lead?.business_review_status, "unreviewed");
+    assert.equal(lead?.ip_hash, await ipHash("192.0.2.2", env.HEATMAPSEO_SECRET));
+    assert.equal(lead?.utm_source, "test");
+    assert.equal((await POST(make(input))).status, 202);
+    assert.equal(messages.length, 1, "duplicate requests do not send another email");
+    await POST(make({ ...input, email: "second@example.test" }));
+    const expired = tokenFrom(1);
+    assert.equal(await claimVerification(db, "o", expired, env.HEATMAPSEO_SECRET, Date.now() + VERIFY_TTL + 1000), null);
+    await POST(make({ ...input, email: "third@example.test" }));
+    await POST(make({ ...input, email: "fourth@example.test" }));
+    assert.equal(messages.length, 3, "IP cap bounds verification messages");
     for (const enabled of [false, true]) {
       await setIndexing(db, "o", enabled);
       for (const route of [sitemap, robotsFile]) {
         const text = await (await route(make(input))).text();
-        assert.equal(text.includes(row!.share_token), enabled);
-        assert.ok(!text.includes(row!.lead_token));
+        assert.equal(text.includes(lead!.share_token), enabled);
+        assert.ok(!text.includes(match[1]));
         assert.ok(text.includes("/local-rank-heatmap") && text.includes("/free-report"));
       }
     }
@@ -196,6 +164,32 @@ test("public POST redirects with an independent token, hashes the IP and publish
     Reflect.deleteProperty(globalThis, key);
     process.env = previous;
   }
+});
+test("verification requires a configured sender and trusted HTTPS origin", () => {
+  const env = { EMAIL: { async send() {} }, EMAIL_FROM: "reports@example.test", HEATMAPSEO_SECRET: "s".repeat(32) };
+  assert.ok(verificationConfig(env, "https://site.example"));
+  for (const origin of [undefined, "http://site.example", "https://site.example/path", "https://evil@site.example"]) {
+    assert.equal(verificationConfig(env, origin), null);
+  }
+  assert.equal(verificationConfig({ ...env, EMAIL: undefined }, "https://site.example"), null);
+  assert.equal(verificationConfig({ ...env, EMAIL_FROM: "" }, "https://site.example"), null);
+});
+
+test("verification limits concurrent sends and never retains failed messages", async () => {
+  const db = memoryDb(), messages: string[] = [];
+  const env = { HEATMAPSEO_SECRET: "s".repeat(32), EMAIL_FROM: "reports@example.test",
+    EMAIL: { async send(message: { text: string }) { messages.push(message.text); } } };
+  const config = verificationConfig(env, "https://site.example")!;
+  await Promise.all(Array.from({ length: 5 }, () => requestVerification(db, "o", input, "192.0.2.1", config)));
+  assert.equal(messages.length, 1);
+  const token = new URL(messages[0].match(/https:\/\/[^\s]+\/verify-report\?token=[\w-]+/)![0]).searchParams.get("token")!;
+  const claims = await Promise.all(Array.from({ length: 5 }, () => claimVerification(db, "o", token, env.HEATMAPSEO_SECRET)));
+  assert.equal(claims.filter(Boolean).length, 1);
+  const broken = verificationConfig({ ...env, EMAIL: { async send() { throw new Error("not configured"); } } }, "https://site.example")!;
+  await assert.rejects(requestVerification(db, "o", { ...input, email: "other@example.test" }, "192.0.2.2", broken));
+  const failed = await db.prepare("SELECT state,payload FROM report_verifications WHERE state='failed'").first<{ state: string; payload: string | null }>();
+  assert.equal(failed?.payload, null);
+  assert.equal(await db.prepare("SELECT 1 FROM leads").first(), null);
 });
 
 test("a live-shaped scan queues tasks with a local stand-in and makes no external calls", async () => {

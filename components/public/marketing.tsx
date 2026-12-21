@@ -9,6 +9,7 @@ import { appEnv } from "@/lib/server/workspace";
 import { loadOrg, workspaceCreds, isDemo } from "@/lib/server/tenant";
 import { envOnly } from "@/tools/geogrid/providers";
 import { bookingUrl } from "@/lib/branding/qr";
+import { verificationConfig } from "@/lib/server/report-verification";
 
 export async function metadataFor(path: keyof typeof copy): Promise<Metadata> {
   const canonical = siteOrigin(await headers()) + path;
@@ -24,7 +25,7 @@ export async function metadataFor(path: keyof typeof copy): Promise<Metadata> {
 async function mode() {
   const db = await getDb(),
     env = appEnv();
-  if (!db || !env.HEATMAPSEO_SECRET) return "offline";
+  if (!db || !verificationConfig(env, envOnly("PUBLIC_SITE_URL"))) return "offline";
   const id = envOnly("LEAD_WORKSPACE_ID");
   const org = id && (await loadOrg(db, id));
   if (!org) return "offline";

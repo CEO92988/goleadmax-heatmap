@@ -71,10 +71,10 @@ test("a known offline form offers a review without collecting details it cannot 
   assert.doesNotMatch(markup, /<(?:form|input)\b/);
 });
 
-test("the available report form explains contact use and link access without promising messages", () => {
+test("the available report form explains verification and link access", () => {
   const markup = renderToStaticMarkup(createElement(ReportForm));
   assert.match(markup, /action="\/api\/public\/leads"/);
   assert.match(markup, /name="consent"/);
-  assert.match(markup, /No email or SMS will be sent/);
+  assert.match(markup, /email me a link to verify my address/);
   assert.match(markup, /Anyone with its share link can view the business rankings/);
 });
