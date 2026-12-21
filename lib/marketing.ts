@@ -71,7 +71,7 @@ export const faq = [
   ],
   [
     "Will I get an email?",
-    "Your report opens in this browser after you submit the form. Save the page if you need to come back while the scan runs. You can copy a link or download the finished PDF yourself. This form sends no email or text messages.",
+    "After you submit the form, we email a link to confirm your address. Open the link and select confirm to create your report. You can return to the report in the same browser while the receipt is active. No text message is sent.",
   ],
 ];
 export function schema(origin: string, path: keyof typeof copy) {

@@ -173,7 +173,7 @@ export async function leadReport(db: D1, token: string, ownerSecret?: string) {
 export async function listLeads(db: D1, org: string, origin: string, limit = 100, offset = 0) {
   const { results } = await db
     .prepare(
-      `SELECT l.id,l.created_at,l.name,l.business,l.email,l.phone,l.keyword,l.city,l.state,l.source,l.status,l.scan_ids,s.share_token FROM leads l
+      `SELECT l.id,l.created_at,l.name,l.business,l.email,l.phone,l.keyword,l.city,l.state,l.source,l.status,l.scan_ids,l.email_verified_at,l.business_review_status,l.business_review_source,s.share_token FROM leads l
  LEFT JOIN scans s ON l.org_id=s.org_id AND s.id=l.scan_run_id AND s.share_token=l.share_token
  WHERE l.org_id=?1 ORDER BY l.created_at DESC,l.id LIMIT ?2 OFFSET ?3`,
     )
@@ -188,6 +188,9 @@ export async function listLeads(db: D1, org: string, origin: string, limit = 100
       city: string;
       state: string;
       status: string;
+      email_verified_at: string | null;
+      business_review_status: string;
+      business_review_source: string | null;
       scan_ids: string;
       share_token: string | null;
     }>();

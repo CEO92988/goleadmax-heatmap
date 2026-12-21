@@ -116,11 +116,12 @@ test("privacy and terms are open to anyone, password or not, but only for readin
 test("report pages pass through without credentials and only lead submission accepts POST", () => {
   const token = "a".repeat(32);
   for (const path of ["/local-rank-heatmap", "/free-report", "/local-rank-heatmap/og.png", "/free-report/og.png",
-    "/free-report/r/"+token, "/llms.txt", "/sitemap.xml", "/robots.txt"]) {
+    "/free-report/r/"+token, "/verify-report", "/llms.txt", "/sitemap.xml", "/robots.txt"]) {
     for (const method of ["GET","HEAD"]) assert.equal(gate(req(path,{method}),PASSWORD),"site",path);
     assert.equal(status(gate(req(path,{method:"POST"}),PASSWORD)),401);
   }
   assert.equal(gate(req("/api/public/leads",{method:"POST"}),PASSWORD),"site");
+  assert.equal(gate(req("/api/public/verify-report",{method:"POST"}),PASSWORD),"site");
   for (const path of ["/leads", "/free-report/r/bad", "/free-report/settings", "/api/public/leads", "/api/public/other", "/api/settings/reports", "/robots.txtx", "/local-rank-heatmap/admin", "/share/"+token+"/report.pdf"])
     assert.equal(status(gate(req(path), PASSWORD)),401,path);
   for(const method of ["PUT","DELETE","PATCH"])assert.equal(status(gate(req("/api/public/leads",{method}),PASSWORD)),401);

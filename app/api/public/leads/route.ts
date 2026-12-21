@@ -1,11 +1,10 @@
 import { leadInput } from "@/lib/lead-input";
 import { getDb, json } from "@/lib/server/db";
 import { crossSite } from "@/lib/server/app-settings";
-import { createReport, ipHash, ownerCookie, RECEIPT_TTL_SECONDS } from "@/lib/server/leads";
 import { appEnv } from "@/lib/server/workspace";
-import { loadOrg, workspaceCreds, isDemo } from "@/lib/server/tenant";
+import { loadOrg } from "@/lib/server/tenant";
 import { envOnly } from "@/tools/geogrid/providers";
-import { siteOrigin } from "@/lib/server/public-site";
+import { requestVerification, verificationConfig } from "@/lib/server/report-verification";
 
 const BODY_LIMIT = 16 * 1024;
 
@@ -48,26 +47,19 @@ export async function POST(req: Request) {
   try {
     const db = await getDb(),
       env = appEnv();
-    if (!db || !env.HEATMAPSEO_SECRET) return unavailable();
+    const config = verificationConfig(env, envOnly("PUBLIC_SITE_URL"));
+    if (!db || !config) return unavailable();
     const id = envOnly("LEAD_WORKSPACE_ID");
     const org = id && (await loadOrg(db, id));
     if (!org) return unavailable();
-    const { creds, keys } = await workspaceCreds(db, env, org.id, org.plan);
-    const hash = await ipHash(req.headers.get("cf-connecting-ip") || "local", env.HEATMAPSEO_SECRET);
-    const result = await createReport(
-      { db, org: org.id, payer: { ...org, creds }, creds, keys, demo: isDemo(creds), origin: siteOrigin(req.headers, req.url) },
-      parsed.data,
-      hash,
-    );
-    if (!result) return json({ error: "Daily report limit reached. Please try again tomorrow." }, 429);
-    const location = "/free-report/r/" + result.leadToken;
-    const response = req.headers.get("accept") === "application/json"
-      ? json({ location }, 201)
+    await requestVerification(db, org.id, parsed.data, req.headers.get("cf-connecting-ip") || "local", config);
+    // The same response is used for throttled requests, so an address cannot be checked for prior use.
+    const location = "/verify-report?sent=1";
+    return req.headers.get("accept") === "application/json"
+      ? json({ location }, 202)
       : new Response(null, { status: 303, headers: { Location: location, "Cache-Control": "no-store" } });
-    response.headers.set("Set-Cookie",
-      `${ownerCookie(result.leadToken)}=${result.ownerSecret}; Path=/free-report; Max-Age=${RECEIPT_TTL_SECONDS}; HttpOnly; Secure; SameSite=Lax`);
-    return response;
   } catch {
     return unavailable();
   }
 }
+

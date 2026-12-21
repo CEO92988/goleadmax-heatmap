@@ -6,6 +6,7 @@ import { canReadLeads, listLeads } from "@/lib/server/leads";
 import { emailSnippet } from "@/lib/branding/report-links";
 import { siteOrigin } from "@/lib/server/public-site";
 import { Copy } from "@/components/public/actions";
+import { reviewLead } from "./actions";
 export default async function Leads({ searchParams }: PageProps<"/leads">) {
   const ws = await pageWorkspace();
   if (!canReadLeads(ws.role, isAdminEmail(ws.user.email))) notFound();
@@ -15,7 +16,7 @@ export default async function Leads({ searchParams }: PageProps<"/leads">) {
     <div className="mx-auto max-w-4xl">
       <h1 className="text-3xl font-semibold">Leads</h1>
       {!rows.length && <p className="py-6">No report requests on this page.</p>}
-      {rows.slice(0, 25).map(({ id, business, city, state, name, email, phone, status, links, keyword }) => {
+      {rows.slice(0, 25).map(({ id, business, city, state, name, email, phone, status, links, keyword, email_verified_at, business_review_status, business_review_source }) => {
         const snippet = links && emailSnippet(links);
         return (
           <article className="border-b border-line py-6 space-y-3 [overflow-wrap:anywhere]" key={id}>
@@ -25,6 +26,20 @@ export default async function Leads({ searchParams }: PageProps<"/leads">) {
             </div>
             <p>{[city, state, keyword].filter(Boolean).join(" · ")}</p>
             <p>{[name, email, phone].filter(Boolean).join(" · ")}</p>
+            <p>Email {email_verified_at ? "verified" : "unverified"} · Business {business_review_status.replaceAll("_", " ")}</p>
+            {business_review_source && <a className="underline" href={business_review_source} rel="noreferrer">Review source</a>}
+            <details>
+              <summary className="cursor-pointer">Review business match</summary>
+              <form action={reviewLead} className="space-y-2 py-2">
+                <input type="hidden" name="id" value={id} />
+                <p>Check the business listing and contact details before marking a match.</p>
+                <label>Public source URL <input className="border p-2" type="url" name="source" placeholder="https://" /></label>
+                <div className="flex gap-3">
+                  <button className="underline" name="status" value="matched">Mark matched</button>
+                  <button className="underline" name="status" value="needs_review">Needs review</button>
+                </div>
+              </form>
+            </details>
             {links && snippet && (
               <>
                 <div className="flex flex-wrap gap-5 underline">
@@ -58,3 +73,4 @@ export default async function Leads({ searchParams }: PageProps<"/leads">) {
     </div>
   );
 }
+

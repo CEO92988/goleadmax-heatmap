@@ -170,9 +170,9 @@ export function gate(request: Request, sitePassword: string): Door | Response {
   const path = url.pathname;
 
   // Only the public report form accepts writes. No general API or dashboard exception.
-  if (request.method === "POST" && path === "/api/public/leads") return "site";
+  if (request.method === "POST" && (path === "/api/public/leads" || path === "/api/public/verify-report")) return "site";
   if ((request.method === "GET" || request.method === "HEAD") &&
-      /^\/(?:(?:local-rank-heatmap|free-report)(?:\/og\.png)?|free-report\/r\/[A-Za-z0-9_-]{32}|llms\.txt|sitemap\.xml|robots\.txt)\/?$/.test(path)) return "site";
+      /^\/(?:(?:local-rank-heatmap|free-report)(?:\/og\.png)?|free-report\/r\/[A-Za-z0-9_-]{32}|verify-report|llms\.txt|sitemap\.xml|robots\.txt)\/?$/.test(path)) return "site";
 
   if ((request.method === "GET" || request.method === "HEAD") && PUBLIC.test(path)) return path === "/favicon.ico" ? "favicon" : LEGAL.test(path) ? "legal" : "share";
 

@@ -4,7 +4,7 @@ import { bookingUrl } from "@/lib/branding/qr";
 const fields = [
   ["name", "Your name", "name", "text"],
   ["business", "Business name on Google", "organization", "text"],
-  ["email", "Email", "email", "email"],
+  ["email", "Your email", "email", "email"],
   ["phone", "Phone", "tel", "tel"],
   ["city", "City", "address-level2", "text"],
   ["state", "State", "address-level1", "text"],
@@ -91,14 +91,14 @@ export function ReportForm({ available = true, bookingHref = bookingUrl() }: { a
       </label>
       <label className="gl-consent">
         <input type="checkbox" required name="consent" value="yes" /> I agree that CEO929 Business Solutions can store my details to prepare this
-        report. No email or SMS will be sent.{errors.consent && <small>{errors.consent[0]}</small>}
+        report and email me a link to verify my address. No SMS will be sent.{errors.consent && <small>{errors.consent[0]}</small>}
       </label>
       <p style={{ fontSize: 14, margin: 0 }}>
         Your contact fields are not included in the shared report. Anyone with its share link can view the business rankings.
       </p>
       {error && <small role="alert">{error}</small>}
       <button className="gl-cta" disabled={busy}>
-        {busy ? "Finding your business…" : "Get my free report"}
+        {busy ? "Sending verification…" : "Get my free report"}
       </button>
     </form>
   );
