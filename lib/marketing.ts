@@ -1,6 +1,7 @@
 import { activePoints } from "@/tools/geogrid/grid";
 import { newScan, mergeResults, finishScan } from "@/tools/geogrid/scan";
 import { mockRank, SAMPLE_BUSINESSES } from "@/tools/geogrid/providers/mock";
+import { DEFAULT_ZOOM } from "@/tools/geogrid/providers/provider";
 
 export function exampleScan() {
   const business = SAMPLE_BUSINESSES[0],
@@ -21,7 +22,7 @@ export function exampleScan() {
     keyword,
     createdAt,
     grid,
-    zoom: 14,
+    zoom: DEFAULT_ZOOM,
     depth: 20,
     provider: "mock",
     device: "mobile",
