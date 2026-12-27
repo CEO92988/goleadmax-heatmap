@@ -34,8 +34,8 @@ export interface RankProvider {
 export const BUSINESS_INFO_USD = 0.0054;
 export const MAPS_LOOKUP_USD = 0.002;
 
-/** Default Maps zoom for a grid point. 14z ≈ a few miles across, close to what a phone shows for "near me". */
-export const DEFAULT_ZOOM = 14;
+/** Default Maps zoom for a grid point. 12z reliably returns full top-20 local pack results. */
+export const DEFAULT_ZOOM = 12;
 export const DEPTHS = [20, 50, 100];
 /**
  * Points per call to /api/geogrid/rank. Matches the server's per-request
